@@ -192,17 +192,20 @@ export default function FullSplashReel() {
               destroys the wedge the <br /> tags exist to create. Widening the
               measure and easing the cap keeps all three on one line each from
               `lg` up. Below that, 76 characters cannot fit on a phone at any
-              readable size, so the lines wrap and the shape relaxes. */}
-          <p className="text-accent font-display mt-8 text-[clamp(1rem,2vw,1.7rem)] leading-[1.5] font-medium tracking-[-0.01em]">
-            <motion.span variants={lineIn} className="inline-block">
+              readable size — and three inline-blocks that each wrap on their
+              own leave a ragged, orphaned edge. So below `lg` the lines flow
+              as ONE paragraph (inline spans, no breaks, pretty-wrapped) and
+              only fade in; the wedge and its lift return from `lg`. */}
+          <p className="text-accent font-display mt-8 text-[clamp(1.05rem,2vw,1.7rem)] leading-[1.6] font-medium tracking-[-0.01em] text-pretty lg:leading-[1.5]">
+            <motion.span variants={lineIn} className="inline lg:inline-block">
               {LINES[0]}
-            </motion.span>
-            <br />
-            <motion.span variants={lineIn} className="inline-block">
+            </motion.span>{" "}
+            <br className="hidden lg:inline" />
+            <motion.span variants={lineIn} className="inline lg:inline-block">
               {LINES[1]}
-            </motion.span>
-            <br />
-            <motion.span variants={lineIn} className="inline-block">
+            </motion.span>{" "}
+            <br className="hidden lg:inline" />
+            <motion.span variants={lineIn} className="inline lg:inline-block">
               {LINES[2]}
             </motion.span>
           </p>

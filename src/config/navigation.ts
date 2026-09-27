@@ -116,6 +116,8 @@ export const NAV_GLASS_THRESHOLD = 32;
 export const ROUTES_WITH_DARK_HERO: readonly string[] = [
   "/",
   ...NAV_LINKS.map((l) => l.href),
+  /* Opens on a full-height navy stage rather than a photograph. */
+  NAV_CTA.href,
 ];
 
 export function hasDarkHero(pathname: string): boolean {

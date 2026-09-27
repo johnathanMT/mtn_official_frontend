@@ -27,7 +27,9 @@ export default function BackToHome() {
     <Link
       href={BRAND.href}
       aria-label="Back to Home"
-      className="focus-visible:outline-none"
+      /* The ring must stay visible for keyboard users — rounded so the
+         global :focus-visible outline hugs the pill instead of a box. */
+      className="inline-block rounded-full focus-visible:outline-offset-4"
     >
       <motion.div
         whileHover={reduceMotion ? undefined : { x: -4 }}

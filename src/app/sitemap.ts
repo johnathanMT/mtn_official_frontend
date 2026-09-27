@@ -1,7 +1,5 @@
 import type { MetadataRoute } from "next";
-
-/** Public sitemap origin. Matches the live www host. */
-const ORIGIN = "https://www.myothantnaing.com";
+import { CANONICAL_ORIGIN as ORIGIN } from "@/config/mediaControl";
 
 export default function sitemap(): MetadataRoute.Sitemap {
   const lastModified = new Date("2026-09-25");

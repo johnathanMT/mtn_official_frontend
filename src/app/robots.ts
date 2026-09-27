@@ -1,5 +1,6 @@
 import type { MetadataRoute } from "next";
 import { AI_CRAWLER_AGENTS, AI_TRAINING_TOKENS } from "@/config/bots";
+import { CANONICAL_ORIGIN } from "@/config/mediaControl";
 
 export default function robots(): MetadataRoute.Robots {
   return {
@@ -12,6 +13,7 @@ export default function robots(): MetadataRoute.Robots {
         disallow: "/",
       },
     ],
-    sitemap: "https://www.myothantnaing.com/sitemap.xml",
+    sitemap: `${CANONICAL_ORIGIN}/sitemap.xml`,
+    host: CANONICAL_ORIGIN,
   };
 }

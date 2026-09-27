@@ -393,7 +393,8 @@ export default function PremiumFooter() {
         initial="hidden"
         whileInView="show"
         viewport={{ once: true, margin: "-80px" }}
-        className="relative z-10 px-6 py-20 sm:px-8 lg:px-12 lg:py-24"
+        /* Bottom padding clears the home indicator (viewport-fit=cover). */
+        className="relative z-10 px-6 pt-20 pb-[max(5rem,calc(env(safe-area-inset-bottom)+3rem))] sm:px-8 lg:px-12 lg:pt-24 lg:pb-24"
       >
         <div className="mx-auto max-w-7xl">
           {/* ================= 1 · THE CLOSING STATEMENT ================= */}

@@ -1,3 +1,4 @@
+import { ViewTransition } from "react";
 import type { Metadata, Viewport } from "next";
 import { Playfair_Display, Inter, Cormorant_Garamond } from "next/font/google";
 import { MEDIA, SITE_URL, toAbsoluteUrl } from "@/config/mediaControl";
@@ -126,6 +127,11 @@ export const viewport: Viewport = {
   colorScheme: "light",
   width: "device-width",
   initialScale: 1,
+  /* Edge-to-edge on notched phones: full-bleed images and the 3D scenes run
+     under the notch and home indicator like a native app. Without this every
+     env(safe-area-inset-*) in the codebase silently resolves to 0 — text
+     stays clear of the hardware via .container-premium and the fixed chrome. */
+  viewportFit: "cover",
 };
 
 /* ---------------------------------------------------------------------------
@@ -171,7 +177,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         </a>
 
         <Navbar />
-        {children}
+        {/* Route changes dissolve instead of cutting — see "PAGE TRANSITIONS"
+            in globals.css. Browsers without the View Transitions API simply
+            navigate as before. */}
+        <ViewTransition default="page">{children}</ViewTransition>
       </body>
     </html>
   );

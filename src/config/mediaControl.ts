@@ -40,9 +40,23 @@
  * ENVIRONMENT
  * ------------------------------------------------------------------------ */
 
-/** Canonical origin. Override in production via NEXT_PUBLIC_SITE_URL. */
+/**
+ * THE canonical origin — apex, https, no trailing slash, no www. Sitemap,
+ * robots.txt, metadataBase (and so every page's canonical link) and every
+ * absolute Open Graph URL derive from this one constant.
+ */
+export const CANONICAL_ORIGIN = "https://myothantnaing.com";
+
+/**
+ * Origin for absolute URLs. Production builds are pinned to CANONICAL_ORIGIN
+ * and ignore NEXT_PUBLIC_SITE_URL on purpose: a stray "https://www…" in the
+ * Vercel dashboard must not be able to split the canonical again. The env var
+ * only matters in development (e.g. http://localhost:3000 for OG previews).
+ */
 export const SITE_URL =
-  process.env.NEXT_PUBLIC_SITE_URL ?? "https://myothantnaing.com";
+  process.env.NODE_ENV === "production"
+    ? CANONICAL_ORIGIN
+    : (process.env.NEXT_PUBLIC_SITE_URL ?? CANONICAL_ORIGIN);
 
 /** Your Cloudinary cloud name. Empty string = Cloudinary not configured yet. */
 export const CLOUDINARY_CLOUD_NAME =
@@ -116,7 +130,7 @@ export interface ReelAsset {
  * f_auto / q_auto / c_limit would corrupt the binary. Use cloudinaryModelUrl().
  */
 export interface ModelAsset {
-  /** Cloudinary public ID, no extension. */
+  /** Cloudinary public ID, no extension — or a local "/models/…" path. */
   src: string;
   alt: string;
   /**
@@ -261,6 +275,11 @@ export function cloudinaryVideoPoster(publicId: string, width = 1280): string {
 /**
  * Delivery URL for a GLB. Image transforms are omitted on purpose — a GLB
  * is a binary scene, not a photograph.
+ *
+ * A src that starts with "/" is a local file in public/ and is returned
+ * untouched — the same rule imageLoader.ts applies to photographs. That is
+ * how an optimised re-export replaces a Cloudinary original with a one-line
+ * edit to its `src` below.
  */
 export function cloudinaryModelUrl(
   publicId: string,
@@ -269,6 +288,8 @@ export function cloudinaryModelUrl(
     resourceType = "image",
   }: { format?: "glb" | "gltf"; resourceType?: "image" | "raw" } = {},
 ): string {
+  if (publicId.startsWith("/")) return publicId;
+
   if (!CLOUDINARY_CLOUD_NAME) {
     if (process.env.NODE_ENV === "development") {
       console.warn(
@@ -394,6 +415,24 @@ export const PLACEHOLDER: ImageAsset = {
  *  →  src: "mtn/hero/portrait"
  * ------------------------------------------------------------------------ */
 
+/* ---------------------------------------------------------------------------
+ * FIGURE MODELS — hero.jizo, hero.stupa, landing.zawgyi, tarot.knight,
+ * footer.mystic are local files in public/models/figures/v1/.
+ *
+ * The Cloudinary originals were 11–22k triangles carrying a 4096² JPEG, a
+ * 2048² PNG and a 1024² JPEG each — ~40 MB for five figures, and ~85 MB of
+ * GPU memory per 4096² texture once decoded, enough to crash mobile Safari.
+ * Geometry was never the problem, so it is untouched:
+ *
+ *   gltf-transform optimize <in> <out> --compress draco
+ *     --texture-compress webp --texture-size <1024 | 2048 for the hero pair>
+ *     --simplify false
+ *
+ * 39.7 MB → 4.1 MB. Triangle counts and bounding boxes are identical, so
+ * every contain-fit places them exactly as before. Versioned folder: export
+ * changes into v2/, never overwrite (next.config.ts caches /models forever).
+ * ------------------------------------------------------------------------ */
+
 export const MEDIA = {
   /* ===================== BRAND ===================== */
   brand: {
@@ -433,10 +472,11 @@ export const MEDIA = {
   footer: {
     /**
      * Hooded mystic GLB — sits in the closing credit, then launches.
-     * Public ID only; cloudinaryModelUrl() appends .glb.
+     * Local Draco + WebP re-export — see FIGURE MODELS above MEDIA.
      */
     mystic: {
-      src: "v1787680798/retopo_hooded_mystic_figure_3d_model_uljpxa",
+      /* Was Cloudinary v1787680798/retopo_hooded_mystic_figure_3d_model_uljpxa (8.02 MB → 0.50 MB). */
+      src: "/models/figures/v1/mystic.glb",
       alt: "Hooded mystic figure",
       resourceType: "image",
     } satisfies ModelAsset,
@@ -476,20 +516,22 @@ export const MEDIA = {
 
     /**
      * Landing hero — stone Jizo GLB. Loaded by HeroJizo3D via useGLTF.
-     * Public ID only; the .glb extension is appended by cloudinaryModelUrl().
+     * Local Draco + WebP re-export — see FIGURE MODELS above MEDIA.
      */
     jizo: {
-      src: "v1787652792/stone_buddhist_statue_3d_model_zvzz7e",
+      /* Was Cloudinary v1787652792/stone_buddhist_statue_3d_model_zvzz7e (7.83 MB → 1.06 MB). */
+      src: "/models/figures/v1/jizo.glb",
       alt: "Stone Buddhist statue",
       resourceType: "image",
     } satisfies ModelAsset,
 
     /**
      * Landing hero — golden stupa GLB, sits behind and to the right of the
-     * Jizo diorama. Public ID only; cloudinaryModelUrl() appends .glb.
+     * Jizo diorama. Local Draco + WebP re-export — see FIGURE MODELS above MEDIA.
      */
     stupa: {
-      src: "v1787667999/Retopo_golden_stupa_3d_model_wrglfb",
+      /* Was Cloudinary v1787667999/Retopo_golden_stupa_3d_model_wrglfb (10.25 MB → 1.67 MB). */
+      src: "/models/figures/v1/stupa.glb",
       alt: "Golden stupa",
       resourceType: "image",
     } satisfies ModelAsset,
@@ -533,10 +575,11 @@ export const MEDIA = {
 
     /**
      * Section 2 — Zawgyi GLB, sits under the hexagon portrait.
-     * Public ID only; cloudinaryModelUrl() appends .glb.
+     * Local Draco + WebP re-export — see FIGURE MODELS above MEDIA.
      */
     zawgyi: {
-      src: "v1787653489/Retopo_zaw_gyi_robe-clad_man_3d_model_gbwmof",
+      /* Was Cloudinary v1787653489/Retopo_zaw_gyi_robe-clad_man_3d_model_gbwmof (5.63 MB → 0.33 MB). */
+      src: "/models/figures/v1/zawgyi.glb",
       alt: "Zawgyi, a robe-clad figure from Burmese folklore",
       resourceType: "image",
     } satisfies ModelAsset,
@@ -577,8 +620,8 @@ export const MEDIA = {
     nepaliScrapbook: {
       src: "v1787232789/Polaroid_Scrapbook_Moodboard_Photo_Collage_Facebook_Post_pjzgb0",
       alt: "A polaroid scrapbook from evenings of Nepali food and spice",
-      width: 1200,
-      height: 1600,
+      width: 940,
+      height: 788,
     } satisfies ImageAsset,
   },
 
@@ -588,8 +631,8 @@ export const MEDIA = {
     runic: {
       src: "v1787238853/runic_tarrot_x7h7pf",
       alt: "A runic tarot card drawn against dark cloth",
-      width: 1200,
-      height: 1600,
+      width: 4032,
+      height: 3024,
     } satisfies ImageAsset,
 
     desk: {
@@ -602,16 +645,17 @@ export const MEDIA = {
     spread: {
       src: "v1787238886/runic_tarrot_spread_dwt8xk",
       alt: "A runic tarot spread laid out in a reading",
-      width: 1920,
-      height: 1080,
+      width: 4032,
+      height: 3024,
     } satisfies ImageAsset,
 
     /**
      * Fortune chapter — knight on horseback, sits under the Destiny artwork.
-     * Public ID only; cloudinaryModelUrl() appends .glb.
+     * Local Draco + WebP re-export — see FIGURE MODELS above MEDIA.
      */
     knight: {
-      src: "v1787653209/Retopo_knight_on_horse_3d_model_qv3v1x",
+      /* Was Cloudinary v1787653209/Retopo_knight_on_horse_3d_model_qv3v1x (7.99 MB → 0.58 MB). */
+      src: "/models/figures/v1/knight.glb",
       alt: "Knight on horseback",
       resourceType: "image",
     } satisfies ModelAsset,

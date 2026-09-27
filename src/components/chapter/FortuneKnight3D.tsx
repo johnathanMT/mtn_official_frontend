@@ -329,6 +329,13 @@ export default function FortuneKnight3D() {
   const mounted = useIsClient();
   const [charging, setCharging] = useState(false);
 
+  /* Preload on mount, not at module scope. Next evaluates this module when it
+     prefetches any route that contains it, so a module-level preload pulled
+     this model onto pages that never show it (e.g. /art via the navbar). */
+  useEffect(() => {
+    if (URL) useGLTF.preload(URL, "/draco/", true);
+  }, []);
+
   if (!URL) return null;
 
   if (!mounted) {
@@ -389,4 +396,3 @@ export default function FortuneKnight3D() {
   );
 }
 
-if (typeof window !== "undefined" && URL) useGLTF.preload(URL, "/draco/", true);

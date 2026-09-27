@@ -17,7 +17,6 @@ import {
   useReducedMotion,
   useScroll,
   useTransform,
-  type Variants,
 } from "motion/react";
 
 const HeroJizo3D = dynamic(() => import("./HeroJizo3D"), {
@@ -27,27 +26,17 @@ const HeroJizo3D = dynamic(() => import("./HeroJizo3D"), {
   ),
 });
 
-const EASE = [0.22, 1, 0.36, 1] as const;
-
 const COPY = {
   kicker: "A Journey of Discovery",
   name: ["Myo Thant", "Naing"],
 } as const;
 
-const stage: Variants = {
-  hidden: {},
-  show: { transition: { staggerChildren: 0.1, delayChildren: 0.2 } },
-};
-
-const riseIn: Variants = {
-  hidden: { y: "112%" },
-  show: { y: "0%", transition: { duration: 1, ease: EASE } },
-};
-
-const fadeUp: Variants = {
-  hidden: { opacity: 0, y: 12 },
-  show: { opacity: 1, y: 0, transition: { duration: 0.8, ease: EASE } },
-};
+/* The entrance is CSS (animate-rise-in / animate-fade-up in globals.css),
+   NOT motion variants. With variants the server HTML ships the name at
+   translateY(112%) — clipped out of sight — and it cannot appear until the
+   home page's JavaScript has downloaded and hydrated. The name is the
+   page's LCP element, so that wait WAS the LCP. CSS animations start on
+   first paint. Motion still drives the scroll-linked parallax below. */
 
 export default function NameHero() {
   const sectionRef = useRef<HTMLElement>(null);
@@ -93,9 +82,6 @@ export default function NameHero() {
       />
 
       <motion.div
-        variants={stage}
-        initial="hidden"
-        animate="show"
         style={
           prefersReducedMotion
             ? undefined
@@ -103,22 +89,25 @@ export default function NameHero() {
         }
         className="pointer-events-none absolute top-0 left-0 z-20 w-full max-w-xl pt-24 pr-6 pb-8 pl-6 sm:pt-28 lg:pt-32 lg:pl-12"
       >
-        <motion.div variants={fadeUp} className="flex items-center gap-3">
+        <div
+          className="animate-fade-up flex items-center gap-3"
+          style={{ animationDelay: "0.2s" }}
+        >
           <span aria-hidden="true" className="bg-sand h-px w-8 shrink-0" />
           <span className="text-sand text-[0.58rem] font-semibold tracking-[0.22em] uppercase sm:text-[0.65rem] sm:tracking-[0.28em]">
             {COPY.kicker}
           </span>
-        </motion.div>
+        </div>
 
         <h1 className="text-primary font-display mt-4 text-[clamp(2.35rem,5.6vw,4.5rem)] leading-[0.95] font-medium tracking-[-0.03em]">
           {COPY.name.map((line, i) => (
             <span key={line} className="block overflow-hidden pb-[0.06em]">
-              <motion.span
-                variants={riseIn}
-                className={`block ${i === 1 ? "text-sand italic" : ""}`}
+              <span
+                className={`animate-rise-in block ${i === 1 ? "text-sand italic" : ""}`}
+                style={{ animationDelay: `${0.3 + i * 0.1}s` }}
               >
                 {line}
-              </motion.span>
+              </span>
             </span>
           ))}
         </h1>
