@@ -13,6 +13,8 @@
  * ============================================================================
  */
 
+import type { RuneName } from "@/components/mystic/Rune";
+
 export type ChapterId = "about" | "adventure" | "art" | "tech" | "fortune";
 
 export interface NavLink {
@@ -71,12 +73,7 @@ export const NAV_CTA = {
 } as const;
 
 /* ---------------------------------------------------------------------------
- * IDENTITY — read by PremiumFooter, and by anything else that needs to reach
- * you. Same principle as the routes above: one place, not scattered strings.
- *
- * CONFIRM THE TWO PROFILE URLS. I do not know your handles, so the slugs
- * below are placeholders shaped like the real thing. Correct them here and
- * every link on the site follows.
+ * IDENTITY — read by PremiumFooter, the Contact page and the Journal.
  * ------------------------------------------------------------------------ */
 
 export const CONTACT_EMAIL = "hello@myothantnaing.com";
@@ -87,21 +84,63 @@ export const DEVELOPER_PORTAL = {
   href: "https://myothant.dev",
 } as const;
 
-/** Travel-diary stills open the Instagram profile. */
-export const INSTAGRAM = {
-  label: "Follow me on Instagram",
-  href: "https://www.instagram.com/johnathan_mt9?igsh=MWtkaG9oenBucHJiYQ%3D%3D&utm_source=qr",
+/* ===========================================================================
+ *  ▼▼▼  PASTE YOUR PROFILE URLS HERE  ▼▼▼
+ *
+ *  Full https:// URLs. Leave a value as "" and that link disappears from the
+ *  whole site (footer, Contact, Journal) — never a dead or guessed link.
+ *  Anything that is not a valid https URL is ignored, so a typo or a
+ *  "javascript:" paste can never reach a visitor.
+ * ======================================================================== */
+
+export const PROFILE_URLS = {
+  github: "", //     e.g. "https://github.com/your-handle"
+  linkedin: "", //   e.g. "https://www.linkedin.com/in/your-handle"
+  instagram: "https://www.instagram.com/johnathan_mt9/",
 } as const;
 
+/* ======================================================================== */
+
+export type ProfileId = keyof typeof PROFILE_URLS;
+
 export interface SocialLink {
+  id: ProfileId;
   label: string;
   href: string;
+  /** Elder Futhark rune engraved beside the link — the runic tarot's alphabet. */
+  rune: RuneName;
+  /** The rune's name and sense, revealed on discovery. */
+  runeName: string;
 }
 
-export const SOCIAL_LINKS: readonly SocialLink[] = [
-  { label: "LinkedIn", href: "https://www.linkedin.com/in/myothantnaing" },
-  { label: "GitHub", href: "https://github.com/myothantnaing" },
-];
+const PROFILE_META: Record<ProfileId, Omit<SocialLink, "id" | "href">> = {
+  github: { label: "GitHub", rune: "gebo", runeName: "Gebo · the gift" },
+  linkedin: { label: "LinkedIn", rune: "laguz", runeName: "Laguz · the current" },
+  instagram: { label: "Instagram", rune: "isa", runeName: "Isa · the still frame" },
+};
+
+/** The rune for the letter itself — Ansuz, the messenger. */
+export const EMAIL_RUNE = { rune: "ansuz", runeName: "Ansuz · the message" } as const;
+
+function isHttpsUrl(value: string): boolean {
+  try {
+    return new URL(value).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+/** Only the profiles you have actually filled in, in a fixed order. */
+export const SOCIAL_LINKS: readonly SocialLink[] = (
+  Object.keys(PROFILE_META) as ProfileId[]
+)
+  .filter((id) => isHttpsUrl(PROFILE_URLS[id]))
+  .map((id) => ({ id, href: PROFILE_URLS[id], ...PROFILE_META[id] }));
+
+/** Travel-diary stills open the Instagram profile (null until it is set). */
+export const INSTAGRAM = isHttpsUrl(PROFILE_URLS.instagram)
+  ? { label: "Follow me on Instagram", href: PROFILE_URLS.instagram }
+  : null;
 
 /** Pixels scrolled before the bar switches from transparent to glass. */
 export const NAV_GLASS_THRESHOLD = 32;

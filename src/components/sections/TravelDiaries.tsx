@@ -108,6 +108,22 @@ function DiaryCopy({
 function InstagramStill({ asset }: { asset: ImageAsset }) {
   const reduceMotion = useReducedMotion() ?? false;
 
+  /* No profile URL configured (navigation.ts) → the still, unlinked. */
+  if (!INSTAGRAM) {
+    return (
+      <div className="relative block rounded-3xl border border-black/10 bg-black/5 p-4 shadow-[0_8px_32px_0_rgba(0,0,0,0.08)] backdrop-blur-md">
+        <div className="relative aspect-4/5 overflow-hidden rounded-2xl">
+          <Image
+            {...imageProps(asset, { fill: true })}
+            alt={asset.alt}
+            sizes="(min-width: 640px) 42vw, 100vw"
+            className="rounded-2xl object-cover"
+          />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <motion.a
       href={INSTAGRAM.href}

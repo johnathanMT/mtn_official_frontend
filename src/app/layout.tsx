@@ -1,6 +1,7 @@
 import { ViewTransition } from "react";
 import type { Metadata, Viewport } from "next";
-import { Playfair_Display, Inter, Cormorant_Garamond } from "next/font/google";
+import { Playfair_Display, Inter, Cormorant_Garamond, Cinzel } from "next/font/google";
+import LanternCursor from "@/components/mystic/LanternCursor";
 import { MEDIA, SITE_URL, toAbsoluteUrl } from "@/config/mediaControl";
 import Navbar from "@/components/nav/Navbar";
 import "./globals.css";
@@ -30,6 +31,17 @@ const cormorant = Cormorant_Garamond({
   display: "swap",
   weight: ["300", "400", "500"],
   style: ["italic", "normal"],
+});
+
+/* Inscriptional Roman capitals — the carved-in-stone register: chapter
+   titles, the Journal's headings, runes and waymarks. Self-hosted by
+   next/font, which also emits size-adjusted fallback metrics, so the swap
+   from the fallback face does not shift layout (CLS stays 0). */
+const cinzel = Cinzel({
+  variable: "--font-cinzel",
+  subsets: ["latin"],
+  display: "swap",
+  weight: ["400", "500", "600"],
 });
 
 /* ---------------------------------------------------------------------------
@@ -156,7 +168,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      className={`${playfair.variable} ${inter.variable} ${cormorant.variable} h-full antialiased`}
+      className={`${playfair.variable} ${inter.variable} ${cormorant.variable} ${cinzel.variable} h-full antialiased`}
     >
       <body className="bg-primary text-ink flex min-h-full flex-col font-sans">
         <script
@@ -181,6 +193,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             in globals.css. Browsers without the View Transitions API simply
             navigate as before. */}
         <ViewTransition default="page">{children}</ViewTransition>
+
+        {/* A lantern glow that trails the pointer. Mouse only; absent on
+            touch and under prefers-reduced-motion. */}
+        <LanternCursor />
       </body>
     </html>
   );

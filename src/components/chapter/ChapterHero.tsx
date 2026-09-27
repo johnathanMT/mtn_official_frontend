@@ -57,11 +57,14 @@ export default function ChapterHero({
           </span>
         </div>
 
-        <h1 className="text-primary font-display mt-5 text-[clamp(2.75rem,8vw,6rem)] leading-[0.95] font-medium tracking-[-0.03em]">
+        {/* Inscriptional capitals, carved rather than typeset. Cinzel runs
+            wide, so the scale sits under the old Playfair one — "Adventure"
+            still holds one line at 360px. */}
+        <h1 className="text-primary font-epic mt-5 text-[clamp(2.4rem,7.4vw,5.6rem)] leading-[1] font-normal tracking-[0.04em] [text-shadow:0_0_40px_rgb(240_201_106/0.18)]">
           {title}
         </h1>
 
-        <p className="text-primary/75 mt-6 max-w-md text-base text-balance sm:text-lg">
+        <p className="text-primary/75 font-script mt-6 max-w-md text-xl text-balance italic sm:text-2xl">
           {blurb}
         </p>
       </div>

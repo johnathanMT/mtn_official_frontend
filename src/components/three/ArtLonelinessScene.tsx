@@ -78,7 +78,8 @@ import {
   type FogExp2,
   type PerspectiveCamera as ThreePerspectiveCamera,
   type PointLight,
-  type ShaderMaterial,
+  ShaderMaterial,
+  type ShaderMaterialParameters,
   type ShadowMaterial,
 } from "three";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
@@ -107,13 +108,15 @@ type Quality = {
   stars: number;
   motes: number;
   sparkles: number;
+  /** Drifting mist banks. Each is one large transparent quad — overdraw. */
+  mist: number;
 };
 
 const QUALITY: Record<"low" | "high", Quality> = {
   /* Phones render at 2–3× DPR natively; 1.5 is already sharp at arm's
      length and is roughly half the fill cost of 2. */
-  low: { dpr: [1, 1.5], shadowMap: 1024, desertSegments: 160, stars: 5000, motes: 90, sparkles: 90 },
-  high: { dpr: [1, 2], shadowMap: 2048, desertSegments: 280, stars: 12000, motes: 140, sparkles: 160 },
+  low: { dpr: [1, 1.5], shadowMap: 1024, desertSegments: 160, stars: 5000, motes: 90, sparkles: 90, mist: 4 },
+  high: { dpr: [1, 2], shadowMap: 2048, desertSegments: 280, stars: 12000, motes: 140, sparkles: 160, mist: 8 },
 };
 
 function detectQuality(): Quality {
@@ -269,18 +272,23 @@ const KITE_COUNT = 7;
  * PALETTES
  * ======================================================================== */
 
+/**
+ * Day is not bright. It is storm-light on an old coast: a low gold sun behind
+ * a slate haze, sand the colour of wet parchment, water that looks deep. The
+ * mystery survives noon — the world never fully shows itself.
+ */
 const DAY = {
-  fog: new Color("#8eb4d4"),
-  fogDensity: 0.0032,
-  sand: new Color("#cdae83"),
-  sandShadow: new Color("#8f7355"),
-  seaDeep: new Color("#2b4a63"),
-  seaShallow: new Color("#7098ad"),
-  seaSky: new Color("#8eb4d4"),
-  key: new Color("#fff3da"),
-  keyIntensity: 3.15,
-  ambient: new Color("#9fb6cc"),
-  ambientIntensity: 0.72,
+  fog: new Color("#4d6676"),
+  fogDensity: 0.0056,
+  sand: new Color("#86704f"),
+  sandShadow: new Color("#43362a"),
+  seaDeep: new Color("#0b1e2a"),
+  seaShallow: new Color("#1f4152"),
+  seaSky: new Color("#3b5566"),
+  key: new Color("#ffd9a0"),
+  keyIntensity: 2.25,
+  ambient: new Color("#5b7385"),
+  ambientIntensity: 0.52,
 } as const;
 
 /**
@@ -289,7 +297,7 @@ const DAY = {
  * the ambient is kept mean so shadows go long.
  */
 const NIGHT = {
-  fog: new Color("#000000"),
+  fog: new Color("#010407"),
   fogDensity: 0.0046,
   sand: new Color("#1c1730"),
   sandShadow: new Color("#07050f"),
@@ -305,15 +313,10 @@ const NIGHT = {
 const GLOW_SAGE = new Color("#9caf88");
 const GLOW_AMBER = new Color("#e8dc7a");
 
-const DAY_MOTE_HEX = [
-  "#f4a4b8",
-  "#f2d08b",
-  "#a78bfa",
-  "#7dd3fc",
-  "#fb7185",
-  "#fde047",
-] as const;
-const NIGHT_MOTE_HEX = ["#e8dc7a", "#9caf88", "#f5e6a3", "#c5d4a0"] as const;
+/* Bioluminescent spores, not butterflies: jade, sea-glass and a little gold
+   leaf. Faint against the haze by day; at night they are the light. */
+const DAY_MOTE_HEX = ["#5fd4b0", "#9ff5da", "#7fd8e8", "#c9a24a", "#b8f0c8"] as const;
+const NIGHT_MOTE_HEX = ["#9ff5da", "#5fd4b0", "#f0c96a", "#7fe0ff"] as const;
 
 /* ===========================================================================
  * LIVE STATE
@@ -344,6 +347,8 @@ const STATE = {
   phase: isLocalDaytime() ? 0 : 1,
   /** Written by the overlay toggle; Clock damps `phase` toward this. */
   night: !isLocalDaytime(),
+  /** A waymark the overlay asked the camera to fly to. Explorer consumes it. */
+  request: null as null | { id: WaypointId; seconds: number },
   desert: withFog({
     uSand: { value: DAY.sand.clone() },
     uShadow: { value: DAY.sandShadow.clone() },
@@ -352,11 +357,38 @@ const STATE = {
   }),
   sea: withFog({
     uTime: { value: 0 },
+    /** Bioluminescence: a trace by day, a lit tide line by night. */
+    uGlow: { value: 0 },
     uDeep: { value: DAY.seaDeep.clone() },
     uShallow: { value: DAY.seaShallow.clone() },
     uSky: { value: DAY.seaSky.clone() },
   }),
 };
+
+/**
+ * A ShaderMaterial that uses EXACTLY the uniforms object it is given.
+ *
+ * Why not <shaderMaterial uniforms={...} />: since R3F 9.7, applyProps copies
+ * a `uniforms` prop into fresh `{ ...uniform }` objects ("stable target
+ * reference"). The frame loops below mutate STATE.desert / STATE.sea / each
+ * mist bank's uniforms — through the prop, those writes landed on objects the
+ * GPU never reads, and the sea, the sand's day/night tint and the mist were
+ * all frozen at their first-frame values. Built here and attached with
+ * <primitive attach="material">, the object we write IS the object three
+ * uploads, whatever R3F does with props.
+ */
+function useShaderMaterial(
+  vertexShader: string,
+  fragmentShader: string,
+  uniforms: Record<string, Uniform<unknown>>,
+  extra: Omit<ShaderMaterialParameters, "vertexShader" | "fragmentShader" | "uniforms"> = {},
+) {
+  const [material] = useState(
+    () => new ShaderMaterial({ vertexShader, fragmentShader, uniforms, ...extra }),
+  );
+  useEffect(() => () => material.dispose(), [material]);
+  return material;
+}
 
 /** Reused every frame so the render loop allocates nothing. */
 const SCRATCH = {
@@ -571,11 +603,21 @@ const DESERT_FRAG = /* glsl */ `
 
     gl_FragColor = vec4(sand * lambert * uLight, 1.0);
 
+    /* Same tail as three's own materials: tone-map like the GLBs standing
+       on this surface, then encode linear → sRGB. Without these the palette
+       hex values (linear inside three) were written out raw — every colour
+       displayed far darker than chosen. */
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
     #include <fog_fragment>
   }
 `;
 
 function Desert({ segments }: { segments: number }) {
+  const material = useShaderMaterial(DESERT_VERT, DESERT_FRAG, STATE.desert, {
+    fog: true,
+  });
+
   useFrame(() => {
     const t = STATE.phase;
     const u = STATE.desert;
@@ -594,12 +636,7 @@ function Desert({ segments }: { segments: number }) {
       receiveShadow
     >
       <planeGeometry args={[DESERT_SPAN, DESERT_SPAN, segments, segments]} />
-      <shaderMaterial
-        vertexShader={DESERT_VERT}
-        fragmentShader={DESERT_FRAG}
-        uniforms={STATE.desert}
-        fog
-      />
+      <primitive object={material} attach="material" />
     </mesh>
   );
 }
@@ -710,9 +747,26 @@ const SEA_FRAG = /* glsl */ `
   uniform vec3 uDeep;
   uniform vec3 uShallow;
   uniform vec3 uSky;
+  uniform float uTime;
+  uniform float uGlow;
 
   varying float vSwell;
   varying vec3  vWorld;
+
+  float hash(vec2 p) {
+    return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+  }
+
+  float noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
+      mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+      u.y
+    );
+  }
 
   void main() {
     /* Grazing angles reflect the sky, steep angles show the water's colour.
@@ -726,13 +780,42 @@ const SEA_FRAG = /* glsl */ `
     float surf = 1.0 - smoothstep(0.0, 2.5, abs(vWorld.x));
     col = mix(col, uSky, surf * 0.3);
 
+    /* BIOLUMINESCENCE. Where the water breaks on the sand, drifting
+       patches of jade light up and fade — organic noise, not a pattern —
+       and further out, rare single sparks answer from below. Added before
+       tone mapping and fog, so the night and the distance both keep it
+       quiet. */
+    const vec3 JADE = vec3(0.30, 0.95, 0.78);
+    float tide = 1.0 - smoothstep(0.0, 2.6, abs(vWorld.x));
+    vec2 drift = vec2(vWorld.x * 0.9, vWorld.z * 0.28) + vec2(0.0, uTime * 0.22);
+    float patches = noise(drift) * 0.6 + noise(drift * 2.7 + 11.0) * 0.4;
+    col += JADE * tide * smoothstep(0.52, 0.9, patches) * uGlow * 0.55;
+
+    vec2 grid = vWorld.xz * 0.7;
+    float seed = hash(floor(grid));
+    float blink = smoothstep(0.7, 1.0, sin(uTime * (0.5 + seed * 1.3) + seed * 40.0));
+    /* A soft point at the heart of a rare cell — never the cell's square. */
+    float dot = 1.0 - smoothstep(0.0, 0.16, length(fract(grid) - 0.5));
+    col += JADE * step(0.994, seed) * blink * dot * uGlow * 1.6;
+
     gl_FragColor = vec4(col, 1.0);
 
+    /* Same tail as three's own materials: tone-map like the GLBs standing
+       on this surface, then encode linear → sRGB. Without these the palette
+       hex values (linear inside three) were written out raw — every colour
+       displayed far darker than chosen. */
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
     #include <fog_fragment>
   }
 `;
 
 function Sea() {
+  const material = useShaderMaterial(SEA_VERT, SEA_FRAG, STATE.sea, {
+    fog: true,
+    side: DoubleSide,
+  });
+
   useFrame((state) => {
     const t = STATE.phase;
     const u = STATE.sea;
@@ -740,6 +823,7 @@ function Sea() {
     (u.uDeep.value as Color).copy(DAY.seaDeep).lerp(NIGHT.seaDeep, t);
     (u.uShallow.value as Color).copy(DAY.seaShallow).lerp(NIGHT.seaShallow, t);
     (u.uSky.value as Color).copy(DAY.seaSky).lerp(NIGHT.seaSky, t);
+    u.uGlow.value = MathUtils.lerp(0.06, 1, t);
   });
 
   return (
@@ -748,13 +832,7 @@ function Sea() {
       position={[SHORE - SEA_SPAN / 2 + 8, SEA_Y, 0]}
     >
       <planeGeometry args={[SEA_SPAN, SEA_SPAN, 96, 96]} />
-      <shaderMaterial
-        vertexShader={SEA_VERT}
-        fragmentShader={SEA_FRAG}
-        uniforms={STATE.sea}
-        fog
-        side={DoubleSide}
-      />
+      <primitive object={material} attach="material" />
     </mesh>
   );
 }
@@ -843,8 +921,10 @@ function DioramaControls({ enabled, zoom }: { enabled: boolean; zoom: boolean })
       maxAzimuthAngle={Infinity}
       minPolarAngle={0.08}
       maxPolarAngle={Math.PI / 2 - 0.04}
-      minDistance={mobile ? 5 : 8}
-      maxDistance={mobile ? 140 : 320}
+      /* Close enough to kneel beside the 62 cm figure (the Wanderer
+         waymark), far enough to take in the 160 m massif. */
+      minDistance={2.2}
+      maxDistance={mobile ? 220 : 320}
       target={ORBIT_TARGET}
       rotateSpeed={mobile ? 0.85 : 1.05}
       zoomSpeed={mobile ? 0.75 : 1}
@@ -857,11 +937,13 @@ function DioramaControls({ enabled, zoom }: { enabled: boolean; zoom: boolean })
  * Closer, wider shot on small screens so the raft and figure stay in frame
  * without requiring a pinch-zoom. Mutates a camera we own, not useThree().
  */
-function Shot() {
+function Shot({ intro }: { intro: boolean }) {
   const width = useThree((s) => s.size.width);
   const mobile = width < 768;
   const camera = useRef<ThreePerspectiveCamera>(null);
-  const pos = mobile ? CAMERA_POS_MOBILE : CAMERA_POS;
+  /* With the intro, the camera waits far out at sea behind the curtain and
+     Explorer brings it in; without it, it starts on the beach. */
+  const pos = intro ? INTRO_POS : mobile ? CAMERA_POS_MOBILE : CAMERA_POS;
 
   useLayoutEffect(() => {
     const cam = camera.current;
@@ -878,6 +960,309 @@ function Shot() {
       near={0.15}
       far={3200}
     />
+  );
+}
+
+/* ===========================================================================
+ * EXPLORER — the establishing shot, and flights between waymarks
+ *
+ * The overlay writes STATE.request; this consumes it and flies the camera
+ * AND the orbit target together along a smootherstep curve, lifted into an
+ * arc so the path passes over the world rather than through it. The moment
+ * the visitor grabs the scene (OrbitControls "start"), any flight is dropped
+ * — the explorer's hand always wins over the tour.
+ * ======================================================================== */
+
+type Vec3 = readonly [number, number, number];
+
+/** Behind the curtain: low over the water, far out at sea. */
+const INTRO_POS: Vec3 = [-92, 11, 58];
+const INTRO_SECONDS = 7.5;
+const FLIGHT_SECONDS = 3.4;
+
+export const WAYPOINTS = [
+  { id: "overlook", label: "The Overlook", pos: CAMERA_POS, target: ORBIT_TARGET },
+  {
+    id: "wanderer",
+    label: "The Wanderer",
+    pos: [FIGURE_POS[0] - 3.4, FIGURE_POS[1] + 1.1, FIGURE_POS[2] + 2.4],
+    target: [FIGURE_POS[0], FIGURE_POS[1] + 0.35, FIGURE_POS[2]],
+  },
+  {
+    id: "tree",
+    label: "The Old Tree",
+    pos: [TREE_POS[0] - 15, TREE_POS[1] + 12, TREE_POS[2] + 11],
+    target: [TREE_POS[0], TREE_POS[1] + 8, TREE_POS[2]],
+  },
+  {
+    id: "raft",
+    label: "The Raft",
+    pos: [RAFT_POS[0] - 5.5, 2.4, RAFT_POS[2] + 5],
+    target: [RAFT_POS[0], RAFT_POS[1] + 0.9, RAFT_POS[2]],
+  },
+  {
+    id: "mountain",
+    label: "The Far Mountain",
+    pos: [120, 46, -12],
+    target: [MOUNTAIN_POS[0], 36, MOUNTAIN_POS[2]],
+  },
+] as const satisfies readonly { id: string; label: string; pos: Vec3; target: Vec3 }[];
+
+export type WaypointId = (typeof WAYPOINTS)[number]["id"];
+
+type Flight = {
+  t: number;
+  seconds: number;
+  arc: number;
+  fromPos: Vector3;
+  toPos: Vector3;
+  fromTarget: Vector3;
+  toTarget: Vector3;
+};
+
+/** Just the parts of drei's OrbitControls this needs. */
+type OrbitLike = {
+  target: Vector3;
+  addEventListener: (type: "start", fn: () => void) => void;
+  removeEventListener: (type: "start", fn: () => void) => void;
+};
+
+const smootherstep = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
+
+/** Module-level so event handlers can ask for a flight without mutating
+    anything the React Compiler considers render state. */
+function requestFlight(id: WaypointId, seconds: number) {
+  STATE.request = { id, seconds };
+}
+
+function Explorer({ reduceMotion }: { reduceMotion: boolean }) {
+  const controls = useThree((s) => s.controls) as unknown as OrbitLike | null;
+  const flight = useRef<Flight | null>(null);
+
+  useEffect(() => {
+    if (!controls) return;
+    const abandon = () => {
+      flight.current = null;
+      STATE.request = null;
+    };
+    controls.addEventListener("start", abandon);
+    return () => controls.removeEventListener("start", abandon);
+  }, [controls]);
+
+  /* Camera and controls come from the frame's own state, not from a hook's
+     return value — this project's lint forbids mutating those. */
+  useFrame((state, rawDelta) => {
+    const camera = state.camera;
+    const controls = state.controls as unknown as OrbitLike | null;
+    const mobile = state.size.width < 768;
+    const ask = STATE.request;
+    if (ask && controls) {
+      STATE.request = null;
+      const wp = WAYPOINTS.find((w) => w.id === ask.id);
+      if (wp) {
+        const to = new Vector3(
+          ...(wp.id === "overlook" && mobile ? CAMERA_POS_MOBILE : wp.pos),
+        );
+        const from = camera.position.clone();
+        flight.current = {
+          t: 0,
+          seconds: reduceMotion ? 0.001 : ask.seconds,
+          arc: Math.min(14, from.distanceTo(to) * 0.12),
+          fromPos: from,
+          toPos: to,
+          fromTarget: controls.target.clone(),
+          toTarget: new Vector3(...wp.target),
+        };
+      }
+    }
+
+    const f = flight.current;
+    if (!f || !controls) return;
+    f.t = Math.min(1, f.t + Math.min(rawDelta, 0.05) / f.seconds);
+    const k = smootherstep(f.t);
+    camera.position.lerpVectors(f.fromPos, f.toPos, k);
+    camera.position.y += Math.sin(Math.PI * k) * f.arc;
+    controls.target.lerpVectors(f.fromTarget, f.toTarget, k);
+    camera.lookAt(controls.target);
+    if (f.t >= 1) flight.current = null;
+  });
+
+  return null;
+}
+
+/* ===========================================================================
+ * MIST — banks of sea-fog drifting along the coast
+ *
+ * Not raymarched volumetrics (that is a phone's whole frame budget). Each
+ * bank is one camera-facing quad with a soft noise body — but it answers the
+ * light: looking toward the sun or moon brightens it, the forward scattering
+ * that makes real haze glow around a low sun. Colour and glow follow the
+ * day/night phase with everything else, and scene fog still swallows the far
+ * banks, so they sit IN the atmosphere rather than on top of it.
+ * ======================================================================== */
+
+const MIST_VERT = /* glsl */ `
+  #include <fog_pars_vertex>
+
+  varying vec2 vUv;
+  varying vec3 vWorld;
+
+  void main() {
+    vUv = uv;
+    vec4 world = modelMatrix * vec4(position, 1.0);
+    vWorld = world.xyz;
+    vec4 mvPosition = viewMatrix * world;
+    gl_Position = projectionMatrix * mvPosition;
+
+    #include <fog_vertex>
+  }
+`;
+
+const MIST_FRAG = /* glsl */ `
+  #include <fog_pars_fragment>
+
+  uniform vec3  uColor;
+  uniform vec3  uLight;
+  uniform vec3  uSunDir;
+  uniform float uTime;
+  uniform float uOpacity;
+  uniform float uSeed;
+
+  varying vec2 vUv;
+  varying vec3 vWorld;
+
+  float hash(vec2 p) {
+    return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+  }
+
+  float noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
+      mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+      u.y
+    );
+  }
+
+  void main() {
+    /* A long, low body — wider than tall — that frays at every edge. */
+    vec2 c = vUv - 0.5;
+    /* 1 - smoothstep(lo, hi), never smoothstep(hi, lo): GLSL leaves
+       smoothstep undefined when edge0 >= edge1, and some GPUs (SwiftShader,
+       several mobile drivers) really do return 0 there. */
+    float body = 1.0 - smoothstep(0.04, 0.5, length(c * vec2(1.0, 1.9)));
+    vec2 q = vUv * vec2(3.2, 1.3) + vec2(uTime * 0.014 + uSeed, uSeed * 0.37);
+    float n = noise(q) * 0.62 + noise(q * 2.4 + 7.0) * 0.38;
+    float alpha = body * smoothstep(0.12, 0.72, n) * uOpacity;
+
+    vec3 viewDir = normalize(vWorld - cameraPosition);
+    float scatter = pow(max(dot(viewDir, uSunDir), 0.0), 6.0);
+
+    gl_FragColor = vec4(uColor + uLight * scatter, alpha);
+
+    /* Same tail as three's own materials: tone-map like the GLBs standing
+       on this surface, then encode linear → sRGB. Without these the palette
+       hex values (linear inside three) were written out raw — every colour
+       displayed far darker than chosen. */
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+    #include <fog_fragment>
+  }
+`;
+
+/* Day: a cool pale grey that reads against warm sand. Night: a deep teal
+   that has caught a little of the sea's bioluminescence. */
+const MIST_DAY = new Color("#b4c2c9");
+const MIST_NIGHT = new Color("#123b3d");
+/** Banks drift along the coast (z) and wrap inside this half-span. */
+const MIST_SPAN = 64;
+
+function MistBanks({ count }: { count: number }) {
+  const meshes = useRef<(Mesh | null)[]>([]);
+
+  const banks = useMemo(() => {
+    const r = rng(0x3157);
+    /* Sea-fog hugs the ground and passes IN FRONT of things. Banks that sat
+       high and far were seen almost entirely against the sky — the same
+       haze colour as the sky — and so were invisible. These are low, sit on
+       the dune height wherever they drift, and live between the viewer and
+       the trees. */
+    return Array.from({ length: count }, () => ({
+      x: -6 + r() * 34,
+      z: -MIST_SPAN + r() * MIST_SPAN * 2,
+      /** Height of the bank's centre above the sand under it. */
+      lift: 0.9 + r() * 1.1,
+      w: 18 + r() * 22,
+      h: 4 + r() * 3,
+      speed: 0.25 + r() * 0.45,
+      /* Built here, not via <shaderMaterial uniforms>: see useShaderMaterial. */
+      material: new ShaderMaterial({
+        vertexShader: MIST_VERT,
+        fragmentShader: MIST_FRAG,
+        uniforms: withFog({
+          uColor: { value: new Color() },
+          uLight: { value: new Color() },
+          uSunDir: { value: new Vector3() },
+          uTime: { value: 0 },
+          uOpacity: { value: 0 },
+          uSeed: { value: r() * 10 },
+        }),
+        transparent: true,
+        depthWrite: false,
+        fog: true,
+      }),
+    }));
+  }, [count]);
+
+  useEffect(() => () => banks.forEach((b) => b.material.dispose()), [banks]);
+
+  useFrame((state) => {
+    const cam = state.camera.position;
+    const p = STATE.phase;
+    const t = state.clock.elapsedTime;
+
+    banks.forEach((b, i) => {
+      const mesh = meshes.current[i];
+      if (!mesh) return;
+      const span = MIST_SPAN * 2;
+      const z = ((((b.z + t * b.speed + MIST_SPAN) % span) + span) % span) - MIST_SPAN;
+      /* Over water the "ground" is the sea; the bank never sinks into it. */
+      const ground = b.x > 0 ? duneHeight(b.x, z) : SEA_Y;
+      mesh.position.set(b.x, ground + b.lift, z);
+      /* Yaw-only billboard: always broadside to the viewer, never tilting. */
+      mesh.rotation.y = Math.atan2(cam.x - b.x, cam.z - z);
+
+      const u = b.material.uniforms;
+      (u.uColor.value as Color).copy(MIST_DAY).lerp(MIST_NIGHT, p);
+      (u.uLight.value as Color)
+        .copy(DAY.key)
+        .lerp(NIGHT.key, p)
+        .multiplyScalar(MathUtils.lerp(0.55, 0.22, p));
+      (u.uSunDir.value as Vector3).copy(p < 0.5 ? SUN_POS : MOON_POS).normalize();
+      u.uTime.value = t;
+      /* Thicker at night, and faded out near the wrap so no bank pops. */
+      const edge = 1 - smoothstep(MIST_SPAN - 16, MIST_SPAN, Math.abs(z));
+      u.uOpacity.value = MathUtils.lerp(0.5, 0.6, p) * edge;
+    });
+  });
+
+  return (
+    <>
+      {banks.map((b, i) => (
+        <mesh
+          key={i}
+          ref={(el) => {
+            meshes.current[i] = el;
+          }}
+          renderOrder={2}
+        >
+          <planeGeometry args={[b.w, b.h]} />
+          <primitive object={b.material} attach="material" />
+        </mesh>
+      ))}
+    </>
   );
 }
 
@@ -1140,7 +1525,10 @@ const MOON_SET_Y = SEA_Y - MOON_H - 2;
 
 /** Sky-shader sun direction — a constant so R3F applies it exactly once and
     never stomps the per-frame dusk written below. */
-const SKY_SUN = [SUN_POS.x / 14, SUN_POS.y / 14, SUN_POS.z / 14] as const;
+/* Low — about 8° over the sea — whatever the sun model's height. A high sun
+   in haze bleaches the dome white; a low one keeps the zenith dark and lays
+   a band of gold along the horizon: storm-light, the whole day long. */
+const SKY_SUN = [SUN_POS.x / 14, 1.05, SUN_POS.z / 14] as const;
 /** Just under the horizon: the shader's afterglow, not full black. */
 const SKY_SUN_DUSK_Y = -0.6;
 
@@ -1189,10 +1577,12 @@ function SkyLayer({ stars }: { stars: number }) {
           ref={sky}
           distance={9000}
           sunPosition={SKY_SUN as unknown as [number, number, number]}
-          turbidity={4.8}
-          rayleigh={2.6}
-          mieCoefficient={0.005}
-          mieDirectionalG={0.82}
+          /* Haze over clarity: more particulate, less clean blue — a sky
+             that keeps something back. */
+          turbidity={7}
+          rayleigh={1.2}
+          mieCoefficient={0.009}
+          mieDirectionalG={0.86}
         />
       )}
 
@@ -1320,15 +1710,19 @@ function Scene({
   quality,
   controlsEnabled,
   zoom,
+  intro,
+  reduceMotion,
 }: {
   quality: Quality;
   controlsEnabled: boolean;
   zoom: boolean;
+  intro: boolean;
+  reduceMotion: boolean;
 }) {
   return (
     <>
       <Clock />
-      <Shot />
+      <Shot intro={intro} />
       <SceneLights shadowMap={quality.shadowMap} />
       <SkyLayer stars={quality.stars} />
 
@@ -1396,7 +1790,10 @@ function Scene({
 
       <NightHaze count={quality.sparkles} />
 
+      <MistBanks count={quality.mist} />
+
       <DioramaControls enabled={controlsEnabled} zoom={zoom} />
+      <Explorer reduceMotion={reduceMotion} />
     </>
   );
 }
@@ -1577,6 +1974,12 @@ export default function ArtLonelinessScene({
   /* Decided once. `ssr: false` in the mount means window always exists. */
   const [quality] = useState(detectQuality);
   const [coarse] = useState(() => window.matchMedia("(pointer: coarse)").matches);
+  /* The establishing shot is motion for its own sake — skip it entirely when
+     the visitor has asked for less. Decided once, before the first frame. */
+  const [intro] = useState(
+    () => !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+  const [waypoint, setWaypoint] = useState<WaypointId>("overlook");
   const [dpr, setDpr] = useState(() => (quality.dpr[0] + quality.dpr[1]) / 2);
 
   const [isNight, setIsNight] = useState(() => {
@@ -1599,6 +2002,16 @@ export default function ArtLonelinessScene({
   const { active, progress } = useProgress();
   const [lifted, setLifted] = useState(false);
   if (!lifted && !active && progress >= 100) setLifted(true);
+
+  /* The curtain lifts → the camera comes in from the sea. */
+  useEffect(() => {
+    if (lifted && intro) requestFlight("overlook", INTRO_SECONDS);
+  }, [lifted, intro]);
+
+  const flyTo = (id: WaypointId) => {
+    requestFlight(id, FLIGHT_SECONDS);
+    setWaypoint(id);
+  };
 
   useEffect(() => {
     /* A model that hangs forever must not hold the whole scene hostage. */
@@ -1656,7 +2069,7 @@ export default function ArtLonelinessScene({
             alpha: false,
             powerPreference: "high-performance",
             toneMapping: ACESFilmicToneMapping,
-            toneMappingExposure: 1.05,
+            toneMappingExposure: 0.94,
           }}
           /* Inline style, not a class: R3F writes pointer-events inline on
              this div, and inline beats any utility class. */
@@ -1678,6 +2091,8 @@ export default function ArtLonelinessScene({
               quality={quality}
               controlsEnabled={!coarse || engaged}
               zoom={engaged}
+              intro={intro}
+              reduceMotion={reduceMotion}
             />
           </Suspense>
         </Canvas>
@@ -1767,6 +2182,50 @@ export default function ArtLonelinessScene({
           </p>
         )}
       </div>
+
+      {/* ---------- WAYMARKS — fly the camera through the world ----------
+          Desktop: a column on the left edge. Touch: a row along the bottom,
+          only while exploring, so it never covers the verse. */}
+      {(!coarse || engaged) && (
+        <nav
+          aria-label="Waymarks"
+          className={
+            coarse
+              ? "absolute inset-x-0 bottom-0 z-30 overflow-x-auto px-[max(0.75rem,env(safe-area-inset-left))] pb-[max(1rem,calc(env(safe-area-inset-bottom)+0.5rem))]"
+              : "absolute top-1/2 left-6 z-30 -translate-y-1/2"
+          }
+        >
+          <ul className={coarse ? "flex w-max gap-2" : "flex flex-col gap-1"}>
+            {WAYPOINTS.map((w) => {
+              const here = w.id === waypoint;
+              return (
+                <li key={w.id}>
+                  <button
+                    type="button"
+                    onClick={() => flyTo(w.id)}
+                    aria-current={here ? "location" : undefined}
+                    className={`group flex min-h-11 items-center gap-3 rounded-full px-3 font-epic text-[0.62rem] tracking-[0.26em] whitespace-nowrap uppercase transition-colors duration-500 focus-visible:outline-2 focus-visible:outline-[#f6efe2] ${
+                      coarse ? "bg-black/60 backdrop-blur-md" : ""
+                    } ${here ? "text-[#9ff5da]" : "text-[#f6efe2]/55 hover:text-[#f6efe2]"}`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`size-1.5 rotate-45 border transition-all duration-500 ${
+                        here
+                          ? "border-[#9ff5da] bg-[#9ff5da] shadow-[0_0_10px_2px_rgb(95_212_176/0.7)]"
+                          : "border-[#f6efe2]/50 group-hover:border-[#f6efe2]"
+                      }`}
+                    />
+                    <span className={here ? "[text-shadow:0_0_12px_rgb(159_245_218/0.6)]" : undefined}>
+                      {w.label}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </nav>
+      )}
 
       <SkyToggle isNight={isNight} onChange={setSky} />
 

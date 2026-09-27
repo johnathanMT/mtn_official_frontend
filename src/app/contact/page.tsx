@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import CopyEmail from "@/components/ui/CopyEmail";
 import PremiumFooter from "@/components/layout/PremiumFooter";
-import { CONTACT_EMAIL, INSTAGRAM, SOCIAL_LINKS } from "@/config/navigation";
+import RuneLinks from "@/components/mystic/RuneLinks";
+import { CONTACT_EMAIL, SOCIAL_LINKS } from "@/config/navigation";
 
 export const metadata: Metadata = {
   title: "Contact",
@@ -19,10 +20,6 @@ export const metadata: Metadata = {
  * limiting, spam filtering and input sanitising; an address needs none of
  * those and reaches the same inbox. When a form does land, it gets all three.
  */
-const ELSEWHERE = [
-  ...SOCIAL_LINKS,
-  { label: "Instagram", href: INSTAGRAM.href },
-] as const;
 
 export default function ContactPage() {
   return (
@@ -45,40 +42,27 @@ export default function ContactPage() {
             </span>
           </div>
 
-          <h1 className="text-primary font-display mt-6 text-[clamp(3rem,10vw,7.5rem)] leading-[0.9] font-medium tracking-[-0.035em]">
-            Write to <span className="italic">me</span>
+          <h1 className="text-primary font-epic mt-6 text-[clamp(2.6rem,8.5vw,6.5rem)] leading-[0.95] font-normal tracking-[0.03em]">
+            Write to{" "}
+            <span className="font-script text-ember-glow text-glow-ember text-[1.15em] tracking-normal italic">
+              me
+            </span>
           </h1>
 
           <div className="mt-16 lg:mt-24">
             <CopyEmail email={CONTACT_EMAIL} />
           </div>
 
-          <div className="border-primary/15 mt-20 grid gap-10 border-t pt-10 sm:grid-cols-[12rem_1fr] lg:mt-28">
-            <p className="text-primary/45 text-[0.62rem] font-semibold tracking-[0.3em] uppercase">
-              Elsewhere
-            </p>
-            <ul className="flex flex-wrap gap-x-10 gap-y-4">
-              {ELSEWHERE.map((link) => (
-                <li key={link.label}>
-                  <a
-                    href={link.href}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="group text-primary/80 hover:text-primary font-display inline-flex items-baseline gap-2 text-xl transition-colors duration-300 sm:text-2xl"
-                  >
-                    {link.label}
-                    <span
-                      aria-hidden="true"
-                      className="text-accent-300 text-sm transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:translate-x-1 group-hover:-translate-y-1"
-                    >
-                      ↗
-                    </span>
-                    <span className="sr-only"> (opens in a new tab)</span>
-                  </a>
-                </li>
-              ))}
-            </ul>
-          </div>
+          {/* The waystones: profiles engraved as runes. Only the ones filled
+              in under PROFILE_URLS (navigation.ts) appear. */}
+          {SOCIAL_LINKS.length > 0 ? (
+            <div className="mt-20 lg:mt-28">
+              <p className="font-epic text-primary/45 mb-8 text-[0.62rem] tracking-[0.4em] uppercase">
+                Waystones
+              </p>
+              <RuneLinks />
+            </div>
+          ) : null}
         </div>
       </main>
 
