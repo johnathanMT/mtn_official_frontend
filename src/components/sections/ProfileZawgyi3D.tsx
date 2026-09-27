@@ -60,7 +60,7 @@ function ZawgyiModel({
   reducedMotion: boolean;
   scrollProgress: MotionValue<number>;
 }) {
-  const { scene } = useGLTF(URL, true, true);
+  const { scene } = useGLTF(URL, "/draco/", true);
   const object = useMemo(() => scene.clone(true), [scene]);
   const native = useNativeBox(object);
   const spin = useRef<Group>(null);
@@ -239,4 +239,4 @@ export default function ProfileZawgyi3D() {
   );
 }
 
-if (typeof window !== "undefined" && URL) useGLTF.preload(URL);
+if (typeof window !== "undefined" && URL) useGLTF.preload(URL, "/draco/", true);

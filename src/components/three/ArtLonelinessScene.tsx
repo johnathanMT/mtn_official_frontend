@@ -14,20 +14,42 @@
  *  moon, sage fireflies. Kites vanish after dusk.
  *
  *  One unit is one metre. useGrounded() scales every GLB to a target height.
- *  Props stand on duneHeight(), not y=0. Each remote model is fenced with
- *  Suspense and an error boundary. Day/night starts from local time; the
- *  overlay toggle overrides it.
+ *  Props stand on duneHeight(), not y=0. Each model is fenced with Suspense
+ *  and an error boundary. Day/night starts from local time; the overlay
+ *  toggle overrides it, and the change plays as a sunset / moonrise.
+ *
+ *  PERFORMANCE CONTRACT
+ *    - A quality tier is picked once from the device (QUALITY below). Phones
+ *      and low-core machines get a lighter shadow map, fewer stars and a
+ *      coarser desert; PerformanceMonitor then trims DPR live if FPS sags.
+ *    - The render loop stops whenever the canvas is off screen.
+ *    - Only the tree, figure and raft cast shadows. They land on SandShadows,
+ *      a shadow-only skin laid over the dunes, because the desert's custom
+ *      shader cannot receive shadows itself.
+ *
+ *  INPUT CONTRACT — the canvas must never trap page scroll.
+ *    - Mouse: drag always orbits; the wheel only zooms after a click inside
+ *      the scene, and stops again when the pointer leaves.
+ *    - Touch: the canvas is inert until "Explore" is tapped, so a finger
+ *      swiping down the page scrolls the page.
  * ============================================================================
  */
 
 import * as React from "react";
-import { Suspense, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import {
-  AdaptiveDpr,
   Float,
-  Html,
   OrbitControls,
+  PerformanceMonitor,
   PerspectiveCamera,
   Sky,
   Sparkles,
@@ -45,46 +67,63 @@ import {
   InstancedMesh,
   MathUtils,
   Object3D,
+  PlaneGeometry,
   UniformsLib,
   UniformsUtils,
   Vector3,
   type AmbientLight,
+  type BoxGeometry,
+  type Mesh,
   type DirectionalLight,
   type FogExp2,
   type PerspectiveCamera as ThreePerspectiveCamera,
   type PointLight,
+  type ShaderMaterial,
+  type ShadowMaterial,
 } from "three";
-import { MEDIA, cloudinaryModelUrl } from "@/config/mediaControl";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { Moon, Sun } from "lucide-react";
+import { MEDIA } from "@/config/mediaControl";
 
 /* ===========================================================================
- * ASSETS
+ * ASSETS — all local, Draco-compressed, under public/models/art/v1/
  * ======================================================================== */
 
-/** Self-hosted Draco decoder — see public/draco/. The figure needs it. */
+/** Self-hosted Draco decoder — see public/draco/. Every model needs it. */
 const DRACO_PATH = "/draco/";
 
-const ASSETS = {
-  tree: cloudinaryModelUrl(MEDIA.artScene.tree.src, {
-    resourceType: MEDIA.artScene.tree.resourceType,
-  }),
-  mountain: cloudinaryModelUrl(MEDIA.artScene.mountain.src, {
-    resourceType: MEDIA.artScene.mountain.resourceType,
-  }),
-  sun: cloudinaryModelUrl(MEDIA.artScene.sun.src, {
-    resourceType: MEDIA.artScene.sun.resourceType,
-  }),
-  moon: cloudinaryModelUrl(MEDIA.artScene.moon.src, {
-    resourceType: MEDIA.artScene.moon.resourceType,
-  }),
-  cloud: cloudinaryModelUrl(MEDIA.artScene.cloud.src, {
-    resourceType: MEDIA.artScene.cloud.resourceType,
-  }),
-  kites: cloudinaryModelUrl(MEDIA.artScene.kites.src, {
-    resourceType: MEDIA.artScene.kites.resourceType,
-  }),
-  figure: MEDIA.artScene.figure,
-  raft: MEDIA.artScene.raft,
-} as const;
+const ASSETS = MEDIA.artScene;
+
+/* ===========================================================================
+ * QUALITY TIER — decided once, from the device, before the first frame
+ * ======================================================================== */
+
+type Quality = {
+  /** DPR range PerformanceMonitor may move within. */
+  dpr: readonly [number, number];
+  shadowMap: number;
+  /** Must divide DESERT_SPAN evenly enough to keep SandShadows on-lattice. */
+  desertSegments: number;
+  stars: number;
+  motes: number;
+  sparkles: number;
+};
+
+const QUALITY: Record<"low" | "high", Quality> = {
+  /* Phones render at 2–3× DPR natively; 1.5 is already sharp at arm's
+     length and is roughly half the fill cost of 2. */
+  low: { dpr: [1, 1.5], shadowMap: 1024, desertSegments: 160, stars: 5000, motes: 90, sparkles: 90 },
+  high: { dpr: [1, 2], shadowMap: 2048, desertSegments: 280, stars: 12000, motes: 140, sparkles: 160 },
+};
+
+function detectQuality(): Quality {
+  if (typeof window === "undefined") return QUALITY.high;
+  const coarse = window.matchMedia("(pointer: coarse)").matches;
+  const cores = navigator.hardwareConcurrency ?? 8;
+  /* Chromium-only; undefined elsewhere, which falls through to "enough". */
+  const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8;
+  return coarse || cores <= 4 || memory <= 4 ? QUALITY.low : QUALITY.high;
+}
 
 /* ===========================================================================
  * THE WORLD — one unit is one metre
@@ -112,8 +151,12 @@ const DESERT_SPAN = 640;
 const SEA_SPAN = 2400;
 const SEA_Y = -0.25;
 
-/** How quickly lighting, fog and water chase the day/night target. */
-const PHASE_DAMPING = 2.15;
+/**
+ * Seconds for a full day→night (or back) change. Long enough to read as a
+ * sunset — the sun visibly sinks into the sea — short enough that the toggle
+ * still feels like it answered.
+ */
+const TRANSITION_S = 3.6;
 
 /** Local civil day: 06:00 inclusive through 18:00 exclusive. */
 function isLocalDaytime(date = new Date()) {
@@ -295,7 +338,9 @@ function withFog<T extends Record<string, Uniform<unknown>>>(own: T) {
 }
 
 const STATE = {
-  /** 0 = full day, 1 = full night. One ramp drives everything. */
+  /** Linear 0→1 progress toward night. Clock advances it at a fixed rate. */
+  ramp: isLocalDaytime() ? 0 : 1,
+  /** 0 = full day, 1 = full night — `ramp` eased. Everything reads this. */
   phase: isLocalDaytime() ? 0 : 1,
   /** Written by the overlay toggle; Clock damps `phase` toward this. */
   night: !isLocalDaytime(),
@@ -338,7 +383,12 @@ function rng(seed: number) {
  * MODEL LOADING
  * ======================================================================== */
 
-function useGrounded(url: string, targetHeight: number) {
+/**
+ * Shadow casting is opt-in. Every caster is drawn a second time into the
+ * shadow map, and the sky bodies are worse than wasted: they sit on the key
+ * light itself, so a casting sun can blot a disc of shadow over the beach.
+ */
+function useGrounded(url: string, targetHeight: number, castShadow = false) {
   const { scene } = useGLTF(url, DRACO_PATH, true);
 
   return useMemo(() => {
@@ -348,8 +398,8 @@ function useGrounded(url: string, targetHeight: number) {
     object.traverse((child) => {
       const mesh = child as { isMesh?: boolean; castShadow?: boolean; receiveShadow?: boolean };
       if (mesh.isMesh) {
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
+        mesh.castShadow = castShadow;
+        mesh.receiveShadow = castShadow;
       }
     });
     object.updateWorldMatrix(true, true);
@@ -364,7 +414,7 @@ function useGrounded(url: string, targetHeight: number) {
       scale: targetHeight / height,
       offset: new Vector3(-centre.x, -minY, -centre.z),
     };
-  }, [scene, targetHeight]);
+  }, [scene, targetHeight, castShadow]);
 }
 
 class AssetBoundary extends React.Component<
@@ -395,14 +445,16 @@ function GroundedModel({
   position,
   rotationY = 0,
   visible = true,
+  castShadow = false,
 }: {
   url: string;
   targetHeight: number;
   position: readonly [number, number, number];
   rotationY?: number;
   visible?: boolean;
+  castShadow?: boolean;
 }) {
-  const { object, scale, offset } = useGrounded(url, targetHeight);
+  const { object, scale, offset } = useGrounded(url, targetHeight, castShadow);
 
   return (
     <group
@@ -523,7 +575,7 @@ const DESERT_FRAG = /* glsl */ `
   }
 `;
 
-function Desert() {
+function Desert({ segments }: { segments: number }) {
   useFrame(() => {
     const t = STATE.phase;
     const u = STATE.desert;
@@ -541,12 +593,79 @@ function Desert() {
       position={[SHORE + DESERT_SPAN / 2, 0, 0]}
       receiveShadow
     >
-      <planeGeometry args={[DESERT_SPAN, DESERT_SPAN, 280, 280]} />
+      <planeGeometry args={[DESERT_SPAN, DESERT_SPAN, segments, segments]} />
       <shaderMaterial
         vertexShader={DESERT_VERT}
         fragmentShader={DESERT_FRAG}
         uniforms={STATE.desert}
         fog
+      />
+    </mesh>
+  );
+}
+
+/* ===========================================================================
+ * SAND SHADOWS
+ *
+ * The desert is a raw ShaderMaterial with no shadow-map chunks, so it cannot
+ * receive shadows — the figure and trees used to stand on sand that ignored
+ * them. Rather than hand-port three's shadow GLSL (which shifts between
+ * releases), this lays a shadow-only skin over the beach.
+ *
+ * The skin is cut from the SAME vertex lattice as the desert plane and
+ * displaced on the CPU by duneHeight(), so its triangles coincide with the
+ * desert's exactly — a finer or offset grid would dip under the sand wherever
+ * the dunes are concave. polygonOffset then settles the depth tie.
+ * ======================================================================== */
+
+/** World rectangle the skin covers: beach, every coast tree, the raft's
+    waterline. A shadow falling outside it is simply not drawn. */
+const SHADOW_SKIN = { x1: 60, z0: -70, z1: 60 } as const;
+
+function SandShadows({ segments }: { segments: number }) {
+  const material = useRef<ShadowMaterial>(null);
+
+  const geometry = useMemo(() => {
+    const step = DESERT_SPAN / segments;
+    /* The desert plane spans world x [SHORE, SHORE+SPAN], z [-SPAN/2, SPAN/2]. */
+    const cols = Math.ceil(SHADOW_SKIN.x1 / step);
+    const row0 = Math.floor((SHADOW_SKIN.z0 + DESERT_SPAN / 2) / step);
+    const rows = Math.ceil((SHADOW_SKIN.z1 + DESERT_SPAN / 2) / step) - row0;
+    const width = cols * step;
+    const depth = rows * step;
+
+    const g = new PlaneGeometry(width, depth, cols, rows);
+    /* Same rotation as the desert mesh, so the triangle diagonals match. */
+    g.rotateX(-Math.PI / 2);
+    g.translate(SHORE + width / 2, 0, -DESERT_SPAN / 2 + row0 * step + depth / 2);
+
+    const pos = g.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      pos.setY(i, duneHeight(pos.getX(i), pos.getZ(i)));
+    }
+    g.computeVertexNormals();
+    g.computeBoundingSphere();
+    return g;
+  }, [segments]);
+
+  useEffect(() => () => geometry.dispose(), [geometry]);
+
+  useFrame(() => {
+    /* Moonlight shadows are real but fainter. */
+    if (material.current) {
+      material.current.opacity = MathUtils.lerp(0.36, 0.26, STATE.phase);
+    }
+  });
+
+  return (
+    <mesh geometry={geometry} receiveShadow>
+      <shadowMaterial
+        ref={material}
+        transparent
+        depthWrite={false}
+        polygonOffset
+        polygonOffsetFactor={-1}
+        polygonOffsetUnits={-4}
       />
     </mesh>
   );
@@ -655,7 +774,14 @@ function Clock() {
   useFrame((_, rawDelta) => {
     const delta = Math.min(rawDelta, 0.05);
     const target = STATE.night ? 1 : 0;
-    STATE.phase = MathUtils.damp(STATE.phase, target, PHASE_DAMPING, delta);
+    const step = delta / TRANSITION_S;
+    STATE.ramp =
+      target > STATE.ramp
+        ? Math.min(target, STATE.ramp + step)
+        : Math.max(target, STATE.ramp - step);
+    /* Ease in AND out — an exponential damp lurches off the mark and then
+       crawls, which reads as a UI tween rather than a sky changing. */
+    STATE.phase = smoothstep(0, 1, STATE.ramp);
 
     if (fog.current) {
       fog.current.color
@@ -693,17 +819,23 @@ function Clock() {
  * ORBIT — 360° look-around, no walking
  * ======================================================================== */
 
-function DioramaControls() {
+/**
+ * `enabled` and `zoom` come from the page-level input contract (see the file
+ * header): they are how the canvas avoids swallowing page scroll.
+ */
+function DioramaControls({ enabled, zoom }: { enabled: boolean; zoom: boolean }) {
   const width = useThree((s) => s.size.width);
   const mobile = width < 768;
 
   return (
     <OrbitControls
       makeDefault
+      enabled={enabled}
       enableDamping
-      dampingFactor={0.048}
+      /* A touch heavier on phones: a flick should glide to rest, not stop. */
+      dampingFactor={mobile ? 0.06 : 0.048}
       enableRotate
-      enableZoom
+      enableZoom={zoom}
       enablePan={!mobile}
       /* Full yaw so you can walk a circle around the beach. Polar stays
          above the sand so the camera cannot flip under the world. */
@@ -753,12 +885,29 @@ function Shot() {
  * LIGHTING
  * ======================================================================== */
 
-function SceneLights() {
+/**
+ * The shadow camera is framed on the beach, not the world. It used to span
+ * 280 m from 1 m to 520 m of depth: at 2048² that is 14 cm per texel (the
+ * figure is 62 cm), and a -0.0006 bias over 519 m of depth is 31 cm of
+ * peter-panning. ±60 m around the orbit target, 20–260 m deep, fixes both.
+ */
+const SHADOW_HALF = 60;
+
+function SceneLights({ shadowMap }: { shadowMap: number }) {
   const ambient = useRef<AmbientLight>(null);
   const key = useRef<DirectionalLight>(null);
   const sage = useRef<PointLight>(null);
   const amber = useRef<PointLight>(null);
   const raftGlow = useRef<PointLight>(null);
+
+  /* A DirectionalLight aims at `target`, which defaults to the origin and is
+     not in the scene graph — so its matrix must be updated by hand. */
+  useLayoutEffect(() => {
+    const light = key.current;
+    if (!light) return;
+    light.target.position.set(...ORBIT_TARGET);
+    light.target.updateMatrixWorld();
+  }, []);
 
   useFrame(() => {
     const t = STATE.phase;
@@ -796,14 +945,15 @@ function SceneLights() {
       <directionalLight
         ref={key}
         castShadow
-        shadow-mapSize={[2048, 2048]}
-        shadow-camera-left={-140}
-        shadow-camera-right={140}
-        shadow-camera-top={140}
-        shadow-camera-bottom={-140}
-        shadow-camera-near={1}
-        shadow-camera-far={520}
-        shadow-bias={-0.0006}
+        shadow-mapSize={[shadowMap, shadowMap]}
+        shadow-camera-left={-SHADOW_HALF}
+        shadow-camera-right={SHADOW_HALF}
+        shadow-camera-top={SHADOW_HALF}
+        shadow-camera-bottom={-SHADOW_HALF}
+        shadow-camera-near={20}
+        shadow-camera-far={260}
+        shadow-bias={-0.0003}
+        shadow-normalBias={0.03}
       />
 
       {/* Night-only pools of sage and amber around the trees — firefly light,
@@ -900,9 +1050,7 @@ function Kites() {
  * MOTES — butterflies by day, fireflies by night
  * ======================================================================== */
 
-const MOTE_COUNT = 140;
-
-function Motes() {
+function Motes({ count }: { count: number }) {
   const mesh = useRef<InstancedMesh>(null);
 
   const seeds = useMemo(() => {
@@ -911,7 +1059,7 @@ function Motes() {
       { x: TREE_POS[0], z: TREE_POS[2] },
       ...COAST_TREES.map((t) => ({ x: t.x, z: t.z })),
     ];
-    return Array.from({ length: MOTE_COUNT }, () => {
+    return Array.from({ length: count }, () => {
       const anchor = anchors[Math.floor(r() * anchors.length)] ?? anchors[0];
       const dayHex = DAY_MOTE_HEX[Math.floor(r() * DAY_MOTE_HEX.length)] ?? "#f4a4b8";
       const nightHex =
@@ -930,7 +1078,7 @@ function Motes() {
         night: new Color(nightHex),
       };
     });
-  }, []);
+  }, [count]);
 
   useFrame((state) => {
     const node = mesh.current;
@@ -964,7 +1112,8 @@ function Motes() {
   return (
     <instancedMesh
       ref={mesh}
-      args={[undefined, undefined, MOTE_COUNT]}
+      key={count}
+      args={[undefined, undefined, count]}
       frustumCulled={false}
     >
       <sphereGeometry args={[1, 6, 6]} />
@@ -984,24 +1133,62 @@ function Motes() {
  * SKY — day and night, crossfaded by opacity where possible
  * ======================================================================== */
 
-function SkyLayer() {
-  const [isNight, setIsNight] = useState(() => STATE.phase > 0.5);
+/** Where the bodies go when they set: fully below the sea plane. Grounded
+    models hang from their min.y, so "below" means lower than their height. */
+const SUN_SET_Y = SEA_Y - SUN_H - 2;
+const MOON_SET_Y = SEA_Y - MOON_H - 2;
 
-  /* drei's <Sky> and <Stars> are not cheap to re-create, so they are swapped
-     on a coarse boolean rather than driven per frame. The colour crossfade
-     that carries the transition is the fog and the lights, which are
-     continuous — this only decides which backdrop is mounted. */
+/** Sky-shader sun direction — a constant so R3F applies it exactly once and
+    never stomps the per-frame dusk written below. */
+const SKY_SUN = [SUN_POS.x / 14, SUN_POS.y / 14, SUN_POS.z / 14] as const;
+/** Just under the horizon: the shader's afterglow, not full black. */
+const SKY_SUN_DUSK_Y = -0.6;
+
+function SkyLayer({ stars }: { stars: number }) {
+  const [isNight, setIsNight] = useState(() => STATE.phase > 0.5);
+  const sky = useRef<Mesh<BoxGeometry, ShaderMaterial>>(null);
+  const sun = useRef<Group>(null);
+  const moon = useRef<Group>(null);
+
+  /* The swap between <Sky> and <Stars> still happens on a coarse boolean —
+     both are expensive to rebuild — but it now lands in the dark: the first
+     half of the change sets the sun into the sea and drags the sky shader's
+     own sun below the horizon with it, so by the swap the dome is already
+     dusk. The second half raises the moon out of the water. */
   useFrame(() => {
-    const night = STATE.phase > 0.5;
+    const p = STATE.phase;
+    const night = p > 0.5;
     if (night !== isNight) setIsNight(night);
+
+    const dusk = smoothstep(0, 0.5, p);
+    const rise = smoothstep(0.5, 1, p);
+
+    if (sun.current) {
+      sun.current.position.y = MathUtils.lerp(SUN_POS.y, SUN_SET_Y, dusk);
+      sun.current.visible = dusk < 0.999;
+    }
+    if (moon.current) {
+      moon.current.position.y = MathUtils.lerp(MOON_SET_Y, MOON_POS.y, rise);
+      moon.current.visible = rise > 0.001;
+    }
+
+    const sunUniform = sky.current?.material.uniforms.sunPosition?.value as
+      | Vector3
+      | undefined;
+    sunUniform?.set(
+      SKY_SUN[0],
+      MathUtils.lerp(SKY_SUN[1], SKY_SUN_DUSK_Y, dusk),
+      SKY_SUN[2],
+    );
   });
 
   return (
     <>
       {!isNight && (
         <Sky
+          ref={sky}
           distance={9000}
-          sunPosition={[SUN_POS.x / 14, SUN_POS.y / 14, SUN_POS.z / 14]}
+          sunPosition={SKY_SUN as unknown as [number, number, number]}
           turbidity={4.8}
           rayleigh={2.6}
           mieCoefficient={0.005}
@@ -1013,7 +1200,7 @@ function SkyLayer() {
         <Stars
           radius={420}
           depth={140}
-          count={12000}
+          count={stars}
           factor={5.5}
           saturation={0.15}
           fade
@@ -1021,43 +1208,13 @@ function SkyLayer() {
         />
       )}
 
-      <Prop
-        label="sun"
-        url={ASSETS.sun}
-        targetHeight={SUN_H}
-        position={[SUN_POS.x, SUN_POS.y, SUN_POS.z]}
-        visible={!isNight}
-      />
-      <Prop
-        label="moon"
-        url={ASSETS.moon}
-        targetHeight={MOON_H}
-        position={[MOON_POS.x, MOON_POS.y, MOON_POS.z]}
-        visible={isNight}
-      />
+      <group ref={sun} position={[SUN_POS.x, SUN_POS.y, SUN_POS.z]}>
+        <Prop label="sun" url={ASSETS.sun} targetHeight={SUN_H} position={[0, 0, 0]} />
+      </group>
+      <group ref={moon} position={[MOON_POS.x, MOON_SET_Y, MOON_POS.z]}>
+        <Prop label="moon" url={ASSETS.moon} targetHeight={MOON_H} position={[0, 0, 0]} />
+      </group>
     </>
-  );
-}
-
-/* ===========================================================================
- * LOADER
- * ======================================================================== */
-
-function SceneLoader() {
-  const { progress } = useProgress();
-
-  return (
-    <Html center style={{ pointerEvents: "none" }}>
-      <div className="flex flex-col items-center gap-3 text-white">
-        <span className="font-sans text-[0.6rem] tracking-[0.32em] text-white/45 uppercase">
-          Crossing
-        </span>
-        <p className="font-display m-0 text-2xl tracking-wide">
-          {Math.round(progress)}%
-        </p>
-        <span aria-hidden="true" className="h-px w-24 bg-white/30" />
-      </div>
-    </Html>
   );
 }
 
@@ -1105,7 +1262,7 @@ function DriftCloud({
 }
 
 /** Sage sparkles among the trees — night only. */
-function NightHaze() {
+function NightHaze({ count }: { count: number }) {
   const [isNight, setIsNight] = useState(() => STATE.phase > 0.5);
 
   useFrame(() => {
@@ -1117,7 +1274,7 @@ function NightHaze() {
 
   return (
     <Sparkles
-      count={160}
+      count={count}
       scale={[40, 14, 40]}
       position={[TREE_POS[0], TREE_POS[1] + 5, TREE_POS[2]]}
       size={2.4}
@@ -1149,6 +1306,7 @@ function RaftOnWater() {
         targetHeight={RAFT_H}
         position={[0, 0, 0]}
         rotationY={1.15}
+        castShadow
       />
     </group>
   );
@@ -1158,15 +1316,24 @@ function RaftOnWater() {
  * SCENE
  * ======================================================================== */
 
-function Scene() {
+function Scene({
+  quality,
+  controlsEnabled,
+  zoom,
+}: {
+  quality: Quality;
+  controlsEnabled: boolean;
+  zoom: boolean;
+}) {
   return (
     <>
       <Clock />
       <Shot />
-      <SceneLights />
-      <SkyLayer />
+      <SceneLights shadowMap={quality.shadowMap} />
+      <SkyLayer stars={quality.stars} />
 
-      <Desert />
+      <Desert segments={quality.desertSegments} />
+      <SandShadows segments={quality.desertSegments} />
       <Sea />
 
       {/* ---------- INLAND: THE SOLITARY MOUNTAIN ---------- */}
@@ -1188,6 +1355,7 @@ function Scene() {
         targetHeight={TREE_H}
         position={TREE_POS}
         rotationY={0.35}
+        castShadow
       />
       <Prop
         label="figure"
@@ -1195,16 +1363,20 @@ function Scene() {
         targetHeight={FIGURE_H}
         position={FIGURE_POS}
         rotationY={-0.7}
+        castShadow
       />
 
+      {/* The simplified export: these are 7–13 m and seen from 20 m+, where
+          the hero tree's twig-tip detail is sub-pixel. */}
       {COAST_TREES.map((t, i) => (
         <Prop
           key={i}
           label={`dry tree ${i + 2}`}
-          url={ASSETS.tree}
+          url={ASSETS.treeFar}
           targetHeight={TREE_H * t.h}
           position={onSand(t.x, t.z, t.sink)}
           rotationY={t.rot}
+          castShadow
         />
       ))}
 
@@ -1220,12 +1392,11 @@ function Scene() {
         </Suspense>
       </AssetBoundary>
 
-      <Motes />
+      <Motes count={quality.motes} />
 
-      <NightHaze />
+      <NightHaze count={quality.sparkles} />
 
-      <DioramaControls />
-      <AdaptiveDpr pixelated />
+      <DioramaControls enabled={controlsEnabled} zoom={zoom} />
     </>
   );
 }
@@ -1271,7 +1442,7 @@ class SceneBoundary extends React.Component<
 }
 
 /* ===========================================================================
- * PUBLIC COMPONENT
+ * OVERLAY — the DOM layer over the canvas
  * ======================================================================== */
 
 const POEM = [
@@ -1281,6 +1452,118 @@ const POEM = [
   "In this silent world, meant just for me.",
 ] as const;
 
+/** The scale the whole piece rests on, set like a film slate. */
+const SLATE = [
+  ["Figure", "0.62 m"],
+  ["Tree", "18 m"],
+  ["Mountain", "160 m"],
+] as const;
+
+const CREAM = "#f6efe2";
+/** Long, soft deceleration — a camera settling, not a UI snapping. */
+const EASE_CINEMA = [0.22, 1, 0.36, 1] as const;
+
+/**
+ * Black cover over the canvas until the models are in, so the scene is
+ * revealed whole instead of assembling itself tree by tree. Lives in the DOM,
+ * not inside the Canvas, so it is plain HTML the browser paints immediately.
+ */
+function Curtain({
+  lifted,
+  progress,
+  reduceMotion,
+}: {
+  lifted: boolean;
+  progress: number;
+  reduceMotion: boolean;
+}) {
+  return (
+    <AnimatePresence>
+      {!lifted && (
+        <motion.div
+          key="curtain"
+          initial={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: reduceMotion ? 0.2 : 1.8, ease: EASE_CINEMA }}
+          className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-5 bg-[#05070f]"
+          role="status"
+          aria-live="polite"
+        >
+          <span className="font-sans text-[0.58rem] tracking-[0.5em] text-[#f6efe2]/45 uppercase">
+            Crossing
+          </span>
+          <span className="relative block h-px w-40 overflow-hidden bg-[#f6efe2]/12 sm:w-56">
+            <span
+              className="absolute inset-y-0 left-0 bg-[#f6efe2]/80 transition-[width] duration-700 ease-out"
+              style={{ width: `${Math.max(2, progress)}%` }}
+            />
+          </span>
+          <span className="font-display text-sm text-[#f6efe2]/55 tabular-nums">
+            {Math.round(progress)}%
+          </span>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
+function SkyToggle({
+  isNight,
+  onChange,
+}: {
+  isNight: boolean;
+  onChange: (night: boolean) => void;
+}) {
+  const modes = [
+    { night: false, label: "Day", Icon: Sun },
+    { night: true, label: "Night", Icon: Moon },
+  ] as const;
+
+  return (
+    <div
+      role="group"
+      aria-label="Time of day"
+      className="absolute top-[max(1rem,env(safe-area-inset-top))] right-[max(0.75rem,env(safe-area-inset-right))] z-30 flex flex-col items-stretch gap-1 rounded-2xl border-2 border-[#f6efe2] bg-black/75 p-1.5 shadow-[0_18px_50px_rgba(0,0,0,0.6)] backdrop-blur-md sm:top-6 sm:right-6 sm:p-2"
+    >
+      <p className="px-2 pt-1 text-center font-sans text-[0.56rem] tracking-[0.36em] text-[#f6efe2]/80 uppercase sm:text-[0.6rem]">
+        Sky
+      </p>
+      <div className="flex">
+        {modes.map(({ night, label, Icon }) => {
+          const active = night === isNight;
+          return (
+            <button
+              key={label}
+              type="button"
+              onClick={() => onChange(night)}
+              aria-pressed={active}
+              className={`relative isolate flex min-h-12 min-w-20 items-center justify-center gap-2 rounded-xl px-4 font-sans text-[0.7rem] tracking-[0.22em] uppercase transition-colors duration-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f6efe2] sm:min-w-24 sm:text-[0.74rem] ${
+                active ? "text-black" : "text-[#f6efe2]/65 hover:text-[#f6efe2]"
+              }`}
+            >
+              {/* One pill that glides between the two — the switch reads as
+                  a single object moving, like the sky it controls. */}
+              {active && (
+                <motion.span
+                  layoutId="art-sky-pill"
+                  className="absolute inset-0 -z-10 rounded-xl bg-[#f6efe2]"
+                  transition={{ type: "spring", stiffness: 360, damping: 34 }}
+                />
+              )}
+              <Icon aria-hidden="true" className="size-3.5" strokeWidth={1.6} />
+              {label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/* ===========================================================================
+ * PUBLIC COMPONENT
+ * ======================================================================== */
+
 export interface ArtLonelinessSceneProps {
   className?: string;
 }
@@ -1288,19 +1571,86 @@ export interface ArtLonelinessSceneProps {
 export default function ArtLonelinessScene({
   className = "h-[86svh] w-full",
 }: ArtLonelinessSceneProps) {
+  const reduceMotion = useReducedMotion() ?? false;
+  const host = useRef<HTMLDivElement>(null);
+
+  /* Decided once. `ssr: false` in the mount means window always exists. */
+  const [quality] = useState(detectQuality);
+  const [coarse] = useState(() => window.matchMedia("(pointer: coarse)").matches);
+  const [dpr, setDpr] = useState(() => (quality.dpr[0] + quality.dpr[1]) / 2);
+
   const [isNight, setIsNight] = useState(() => {
     const night = !isLocalDaytime();
     STATE.night = night;
+    STATE.ramp = night ? 1 : 0;
     STATE.phase = night ? 1 : 0;
     return night;
   });
 
+  /** Off screen → the render loop stops. Nobody watches a sunset they
+      scrolled past, and a phone should not pay for it. */
+  const [onScreen, setOnScreen] = useState(true);
+  /** Mouse: wheel-zoom is live. Touch: the canvas takes gestures at all. */
+  const [engaged, setEngaged] = useState(false);
+
+  /* Curtain latch. Set during render (React's sanctioned pattern for state
+     derived from a changing input) so it never flickers back down when a
+     late cloud starts loading after the reveal. */
+  const { active, progress } = useProgress();
+  const [lifted, setLifted] = useState(false);
+  if (!lifted && !active && progress >= 100) setLifted(true);
+
+  useEffect(() => {
+    /* A model that hangs forever must not hold the whole scene hostage. */
+    const id = window.setTimeout(() => setLifted(true), 15000);
+    return () => window.clearTimeout(id);
+  }, []);
+
+  useEffect(() => {
+    const el = host.current;
+    if (!el) return;
+    const io = new IntersectionObserver(
+      ([entry]) => {
+        const visible = entry?.isIntersecting ?? true;
+        setOnScreen(visible);
+        if (!visible) setEngaged(false);
+      },
+      { rootMargin: "160px 0px" },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!engaged) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setEngaged(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [engaged]);
+
+  const setSky = (night: boolean) => {
+    STATE.night = night;
+    setIsNight(night);
+  };
+
+  /* On touch, while exploring, the verse and slate step aside for the view. */
+  const hideCopy = coarse && engaged;
+  const [dprMin, dprMax] = quality.dpr;
+
   return (
-    <div className={`relative isolate overflow-hidden ${className}`}>
+    <div
+      ref={host}
+      className={`relative isolate overflow-hidden bg-[#05070f] ${className}`}
+      onPointerDown={coarse ? undefined : () => setEngaged(true)}
+      onPointerLeave={coarse ? undefined : () => setEngaged(false)}
+    >
       <SceneBoundary key="art-diorama-v4">
         <Canvas
-          dpr={[1, 1.5]}
-          shadows
+          dpr={dpr}
+          frameloop={onScreen ? "always" : "never"}
+          shadows="percentage"
           gl={{
             antialias: true,
             alpha: false,
@@ -1308,85 +1658,132 @@ export default function ArtLonelinessScene({
             toneMapping: ACESFilmicToneMapping,
             toneMappingExposure: 1.05,
           }}
-          className="touch-none h-full w-full"
+          /* Inline style, not a class: R3F writes pointer-events inline on
+             this div, and inline beats any utility class. */
+          style={{
+            pointerEvents: coarse && !engaged ? "none" : "auto",
+            touchAction: "none",
+          }}
+          className="h-full w-full"
         >
-          <Suspense fallback={<SceneLoader />}>
-            <Scene />
+          <PerformanceMonitor
+            flipflops={3}
+            onChange={({ factor }) =>
+              setDpr(Math.round(MathUtils.lerp(dprMin, dprMax, factor) * 10) / 10)
+            }
+            onFallback={() => setDpr(dprMin)}
+          />
+          <Suspense fallback={null}>
+            <Scene
+              quality={quality}
+              controlsEnabled={!coarse || engaged}
+              zoom={engaged}
+            />
           </Suspense>
         </Canvas>
       </SceneBoundary>
 
-      {/* Poem must not steal orbit drags or the day/night control. */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-16 lg:pb-20">
+      {/* ---------- ATMOSPHERE: vignette + a scrim under the verse ---------- */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-10 bg-[radial-gradient(ellipse_at_50%_42%,transparent_52%,rgba(3,4,10,0.5)_100%)]"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-[46%] bg-gradient-to-t from-black/60 via-black/20 to-transparent"
+      />
+
+      {/* ---------- THE VERSE — revealed a line at a time after the curtain ---------- */}
+      <motion.div
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center px-5 pb-[max(1.5rem,calc(env(safe-area-inset-bottom)+1rem))] sm:px-6 sm:pb-16 lg:pb-20"
+        animate={{ opacity: hideCopy ? 0 : 1 }}
+        transition={{ duration: 0.6, ease: EASE_CINEMA }}
+      >
         <blockquote className="max-w-lg text-center">
           <p
-            className="font-display text-[clamp(0.82rem,3.4vw,1.35rem)] leading-[1.75] font-normal tracking-[0.01em] text-balance italic sm:leading-[1.85]"
+            className="font-display text-[clamp(0.86rem,3.5vw,1.4rem)] leading-[1.8] font-normal tracking-[0.012em] text-balance italic sm:leading-[1.9]"
             style={{
-              color: "#f6efe2",
-              textShadow:
-                "0 2px 14px rgba(0,0,0,0.75), 0 0 34px rgba(0,0,0,0.5)",
+              color: CREAM,
+              textShadow: "0 1px 12px rgba(0,0,0,0.55)",
             }}
           >
-            {POEM.map((line) => (
-              <span key={line} className="block">
+            {POEM.map((line, i) => (
+              <motion.span
+                key={line}
+                className="block"
+                initial={reduceMotion ? false : { opacity: 0, y: 14, filter: "blur(6px)" }}
+                animate={
+                  lifted || reduceMotion
+                    ? { opacity: 1, y: 0, filter: "blur(0px)" }
+                    : undefined
+                }
+                transition={{ duration: 1.6, delay: 0.6 + i * 0.6, ease: EASE_CINEMA }}
+              >
                 {line}
-              </span>
+              </motion.span>
             ))}
           </p>
         </blockquote>
+      </motion.div>
+
+      {/* ---------- SCALE SLATE — the proportion the piece is about ---------- */}
+      <motion.dl
+        className="pointer-events-none absolute bottom-20 left-10 z-10 hidden flex-col gap-2 border-l border-[#f6efe2]/25 pl-4 lg:flex"
+        initial={reduceMotion ? false : { opacity: 0 }}
+        animate={lifted || reduceMotion ? { opacity: hideCopy ? 0 : 1 } : undefined}
+        transition={{ duration: 1.4, delay: 3.2, ease: EASE_CINEMA }}
+      >
+        {SLATE.map(([name, size]) => (
+          <div key={name} className="flex items-baseline gap-3">
+            <dt className="w-20 font-sans text-[0.55rem] tracking-[0.34em] text-[#f6efe2]/45 uppercase">
+              {name}
+            </dt>
+            <dd className="font-display text-sm text-[#f6efe2]/80 italic tabular-nums">
+              {size}
+            </dd>
+          </div>
+        ))}
+      </motion.dl>
+
+      {/* ---------- HOW TO LOOK — hint on mouse, a real control on touch ---------- */}
+      <div className="absolute top-[max(1rem,env(safe-area-inset-top))] left-[max(0.75rem,env(safe-area-inset-left))] z-30 sm:top-6 sm:left-6">
+        {coarse ? (
+          <button
+            type="button"
+            onClick={() => setEngaged((v) => !v)}
+            aria-pressed={engaged}
+            className={`flex min-h-12 items-center gap-2 rounded-full border-2 border-[#f6efe2] px-5 font-sans text-[0.68rem] tracking-[0.24em] uppercase shadow-[0_18px_50px_rgba(0,0,0,0.6)] backdrop-blur-md transition-colors duration-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f6efe2] ${
+              engaged ? "bg-[#f6efe2] text-black" : "bg-black/75 text-[#f6efe2]"
+            }`}
+          >
+            {engaged ? "Done" : "Explore"}
+          </button>
+        ) : (
+          <p
+            aria-live="polite"
+            className="rounded-full bg-black/35 px-4 py-2 font-sans text-[0.56rem] tracking-[0.32em] text-[#f6efe2]/60 uppercase backdrop-blur-sm"
+          >
+            {engaged ? "Scroll to zoom · Esc to release" : "Drag to look · Click to zoom"}
+          </p>
+        )}
       </div>
 
-      <div
-        role="group"
-        aria-label="Time of day"
-        className="absolute top-[max(1rem,env(safe-area-inset-top))] right-[max(0.75rem,env(safe-area-inset-right))] z-30 flex flex-col items-stretch gap-1 rounded-2xl border-2 border-[#f6efe2] bg-black/80 p-1.5 shadow-[0_10px_40px_rgba(0,0,0,0.65)] backdrop-blur-md sm:top-6 sm:right-6 sm:p-2"
-      >
-        <p className="px-2 pt-1 text-center font-sans text-[0.58rem] tracking-[0.28em] text-[#f6efe2] uppercase sm:text-[0.62rem]">
-          Sky
-        </p>
-        <div className="flex">
-          <button
-            type="button"
-            onClick={() => {
-              STATE.night = false;
-              setIsNight(false);
-            }}
-            aria-pressed={!isNight}
-            className={`min-h-12 min-w-20 rounded-xl px-4 font-sans text-[0.72rem] tracking-[0.2em] uppercase sm:min-h-12 sm:min-w-24 sm:text-[0.78rem] ${
-              isNight
-                ? "text-[#f6efe2]/70 hover:text-[#f6efe2]"
-                : "bg-[#f6efe2] text-black"
-            }`}
-          >
-            Day
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              STATE.night = true;
-              setIsNight(true);
-            }}
-            aria-pressed={isNight}
-            className={`min-h-12 min-w-20 rounded-xl px-4 font-sans text-[0.72rem] tracking-[0.2em] uppercase sm:min-h-12 sm:min-w-24 sm:text-[0.78rem] ${
-              isNight
-                ? "bg-[#f6efe2] text-black"
-                : "text-[#f6efe2]/70 hover:text-[#f6efe2]"
-            }`}
-          >
-            Night
-          </button>
-        </div>
-      </div>
+      <SkyToggle isNight={isNight} onChange={setSky} />
+
+      <Curtain lifted={lifted} progress={progress} reduceMotion={reduceMotion} />
     </div>
   );
 }
 
 /* ---------------------------------------------------------------------------
  * PREFETCH — the ground-level models only. The sky bodies and clouds arrive
- * during the first cycle and are not needed for the opening frame.
+ * during the first cycle and are not needed for the opening frame. This runs
+ * when the chunk loads, which ArtLonelinessMount delays until the section is
+ * near the viewport — so it never competes with the hero image for bandwidth.
  * ------------------------------------------------------------------------ */
 
 useGLTF.preload(ASSETS.tree, DRACO_PATH, true);
+useGLTF.preload(ASSETS.treeFar, DRACO_PATH, true);
 useGLTF.preload(ASSETS.mountain, DRACO_PATH, true);
 useGLTF.preload(ASSETS.figure, DRACO_PATH, true);
 useGLTF.preload(ASSETS.raft, DRACO_PATH, true);

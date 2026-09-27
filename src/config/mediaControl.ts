@@ -924,54 +924,48 @@ export const MEDIA = {
   ] satisfies ReelAsset[],
 
   /* ===================== ART — LONELINESS SCENE =====================
-     The eight models ArtLonelinessScene loads.
+     The models ArtLonelinessScene loads. ALL LOCAL, from public/models/art/v1/.
 
-     Public IDs only — cloudinaryModelUrl() appends the .glb and picks the
-     right delivery path for the resource type. Same contract as hero.jizo and
-     hero.stupa, so swapping any of these for an optimised re-export is a
-     one-line edit here and nothing in the component changes.
+     These are optimised re-exports of the Cloudinary originals (the old public
+     IDs are kept beside each entry so the source can always be re-fetched):
 
-     `figure` is the odd one out: a local file in public/, used verbatim. The
-     space is percent-encoded HERE rather than at the call site — the file on
-     disk is literally "mtn_bike 3D.glb", and an unencoded space works in most
-     browsers and fails in some. It is also 54.6 MB, which is worth optimising
-     before this page ships. */
+       gltf-transform optimize <in> <out> --compress draco
+         --texture-compress webp --texture-size <px>
+         --simplify-ratio <r> --simplify-error <e>
+
+                  original              optimised
+       raft       15.95 MB  387k tris    1.06 MB  74k tris   (e 0.002)
+       tree        7.91 MB  150k tris    0.66 MB 142k tris   (e 0.0002, hero)
+       tree far         —                0.38 MB  30k tris   (e 0.002, ×8)
+       cloud       2.91 MB   30k tris    0.56 MB  30k tris
+       mountain    2.20 MB    8k tris    0.18 MB  5.6k tris
+       kites/sun/moon  0.93 MB           0.13 MB
+       TOTAL      ~30 MB                ~2.8 MB
+
+     Bounding boxes match the originals to within 0.02% (checked with
+     getBounds), so useGrounded() places everything exactly as before — except
+     tree_far, which is ~9% narrower because the simplifier trims twig tips.
+     That is why the hero tree keeps the near-lossless export.
+
+     VERSIONED FOLDER: next.config.ts caches /models/** as immutable. To change
+     a model, export into v2/ and update the paths here — never overwrite v1.
+
+     All are DRACO-COMPRESSED and need the decoder in public/draco/. */
   artScene: {
-    tree: {
-      src: "v1788267655/dry_tree_zoxbcq",
-      alt: "A bare dry tree standing on the shoreline",
-      resourceType: "image",
-    } satisfies ModelAsset,
-
-    mountain: {
-      src: "v1788266609/desert_mountain_qh0xit",
-      alt: "A solitary mountain far out in the desert",
-      resourceType: "image",
-    } satisfies ModelAsset,
-
-    sun: {
-      src: "v1788266632/sun_i73zyr",
-      alt: "The sun",
-      resourceType: "image",
-    } satisfies ModelAsset,
-
-    moon: {
-      src: "v1788266636/moon_vc6jto",
-      alt: "The moon",
-      resourceType: "image",
-    } satisfies ModelAsset,
-
-    cloud: {
-      src: "v1788266592/cloud_krnfec",
-      alt: "A drifting cloud",
-      resourceType: "image",
-    } satisfies ModelAsset,
-
-    kites: {
-      src: "v1788266554/kites_wvmmev",
-      alt: "Stringless kites rising over the water",
-      resourceType: "image",
-    } satisfies ModelAsset,
+    /** was Cloudinary v1788267655/dry_tree_zoxbcq */
+    tree: "/models/art/v1/dry_tree.glb",
+    /** Same tree, simplified — for the eight smaller coast trees only. */
+    treeFar: "/models/art/v1/dry_tree_far.glb",
+    /** was Cloudinary v1788266609/desert_mountain_qh0xit */
+    mountain: "/models/art/v1/mountain.glb",
+    /** was Cloudinary v1788266632/sun_i73zyr */
+    sun: "/models/art/v1/sun.glb",
+    /** was Cloudinary v1788266636/moon_vc6jto */
+    moon: "/models/art/v1/moon.glb",
+    /** was Cloudinary v1788266592/cloud_krnfec */
+    cloud: "/models/art/v1/cloud.glb",
+    /** was Cloudinary v1788266554/kites_wvmmev */
+    kites: "/models/art/v1/kites.glb",
 
     /**
      * Local, from public/. The compressed build of "mtn_bike 3D.glb":
@@ -991,10 +985,11 @@ export const MEDIA = {
     figure: "/mtn_bike-3d.glb",
 
     /**
-     * Local, from public/raft.glb. Grounded to a target height in the scene
-     * so native export scale cannot swamp the shoreline.
+     * Grounded to a target height in the scene so native export scale cannot
+     * swamp the shoreline. The 15.9 MB original is public/raft.glb — no longer
+     * referenced; delete it once you are happy with this one.
      */
-    raft: "/raft.glb",
+    raft: "/models/art/v1/raft.glb",
   },
 } as const;
 

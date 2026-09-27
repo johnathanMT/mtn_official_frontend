@@ -93,7 +93,7 @@ function FittedKnight({
   scrollY?: MotionValue<number>;
   reducedMotion?: boolean;
 }) {
-  const { scene } = useGLTF(URL, true, true);
+  const { scene } = useGLTF(URL, "/draco/", true);
   const object = useMemo(() => scene.clone(true), [scene]);
   const native = useNativeBox(object);
   const root = useRef<Group>(null);
@@ -389,4 +389,4 @@ export default function FortuneKnight3D() {
   );
 }
 
-if (typeof window !== "undefined" && URL) useGLTF.preload(URL);
+if (typeof window !== "undefined" && URL) useGLTF.preload(URL, "/draco/", true);

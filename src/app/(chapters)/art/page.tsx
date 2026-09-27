@@ -34,19 +34,18 @@ export default function ArtPage() {
           caption underneath it. */}
       <ArtLonelinessMount />
 
-      <section className="bg-[#0d0725] px-6 py-14 sm:px-8 lg:px-12 lg:py-20">
-        <div className="mx-auto flex max-w-2xl flex-col gap-3">
-          <p className="font-sans text-[0.58rem] tracking-[0.32em] text-white/35 uppercase">
-            Drag to look around · scroll to zoom
-          </p>
-          {photos.length > 0 ? (
+      {/* How-to-look hints now live on the canvas itself, where they can
+          differ for mouse and touch. */}
+      {photos.length > 0 ? (
+        <section className="bg-[#0d0725] px-6 py-14 sm:px-8 lg:px-12 lg:py-20">
+          <div className="mx-auto flex max-w-2xl flex-col gap-3">
             <p className="font-sans text-[0.58rem] tracking-[0.28em] text-white/25 uppercase">
               {photos.length} still{photos.length === 1 ? "" : "s"} wait in the
               archive
             </p>
-          ) : null}
-        </div>
-      </section>
+          </div>
+        </section>
+      ) : null}
     </main>
   );
 }

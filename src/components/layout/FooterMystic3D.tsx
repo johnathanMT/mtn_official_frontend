@@ -132,7 +132,7 @@ function MysticModel({
   whirl: boolean;
   reducedMotion: boolean;
 }) {
-  const { scene } = useGLTF(URL, true, true);
+  const { scene } = useGLTF(URL, "/draco/", true);
   const object = useMemo(() => scene.clone(true), [scene]);
   const native = useNativeBox(object);
   const spin = useRef<Group>(null);
@@ -395,7 +395,7 @@ export function FooterMysticSlot() {
   const mounted = useIsClient();
 
   useEffect(() => {
-    if (enabled && URL) useGLTF.preload(URL);
+    if (enabled && URL) useGLTF.preload(URL, "/draco/", true);
   }, [enabled]);
 
   if (!enabled || !URL) return null;

@@ -155,7 +155,11 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="bg-primary text-ink flex min-h-full flex-col font-sans">
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(personSchema) }}
+          /* Escape "<" so no value can ever close the <script> early. The
+             schema is static today; this keeps it safe if it ever is not. */
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify(personSchema).replace(/</g, "\\u003c"),
+          }}
         />
 
         {/* Keyboard users can jump the nav. Visible only on focus. */}

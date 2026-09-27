@@ -317,7 +317,7 @@ function Model({
   z: number;
 }) {
   /* (url, useDraco, useMeshopt) — both compressions enabled. */
-  const { scene } = useGLTF(url, true, true);
+  const { scene } = useGLTF(url, "/draco/", true);
 
   /* useGLTF caches by URL and hands every caller the same Object3D; cloning
      keeps two consumers of one model from stealing each other's mesh. */
@@ -674,4 +674,4 @@ export default function HeroJizo3D() {
   );
 }
 
-for (const m of MODELS) useGLTF.preload(m.url);
+for (const m of MODELS) useGLTF.preload(m.url, "/draco/", true);
