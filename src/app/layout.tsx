@@ -1,9 +1,7 @@
-import { ViewTransition } from "react";
 import type { Metadata, Viewport } from "next";
 import { Playfair_Display, Inter, Cormorant_Garamond, Cinzel } from "next/font/google";
 import LanternCursor from "@/components/mystic/LanternCursor";
 import { MEDIA, SITE_URL, toAbsoluteUrl } from "@/config/mediaControl";
-import Navbar from "@/components/nav/Navbar";
 import "./globals.css";
 
 /* ---------------------------------------------------------------------------
@@ -130,13 +128,13 @@ export const metadata: Metadata = {
 };
 
 /* ---------------------------------------------------------------------------
- * VIEWPORT — themeColor is the Off-White primary, so mobile browser chrome
+ * VIEWPORT — themeColor is the void behind the book, so mobile browser chrome
  * blends into the page.
  * ------------------------------------------------------------------------ */
 
 export const viewport: Viewport = {
-  themeColor: "#F2F2F2",
-  colorScheme: "light",
+  themeColor: "#06080B",
+  colorScheme: "dark",
   width: "device-width",
   initialScale: 1,
   /* Edge-to-edge on notched phones: full-bleed images and the 3D scenes run
@@ -179,7 +177,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       suppressHydrationWarning
       className={`${playfair.variable} ${inter.variable} ${cormorant.variable} ${cinzel.variable} h-full antialiased`}
     >
-      <body className="bg-primary text-ink flex min-h-full flex-col font-sans">
+      {/* Exactly one screen, never scrolling: the book turns pages instead. */}
+      <body className="bg-void text-parchment h-dvh overflow-hidden font-sans">
         {/* Runs during parsing, before the book overlay below it is painted:
             once the book has been opened this session, it is hidden by CSS
             and never flashes. See BookIntro.tsx. */}
@@ -205,11 +204,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           Skip to content
         </a>
 
-        <Navbar />
-        {/* Route changes dissolve instead of cutting — see "PAGE TRANSITIONS"
-            in globals.css. Browsers without the View Transitions API simply
-            navigate as before. */}
-        <ViewTransition default="page">{children}</ViewTransition>
+        {/* No navbar and no footer: the book carries its own contents page,
+            thumb index and colophon (src/components/book/). */}
+        {children}
 
         {/* A lantern glow that trails the pointer. Mouse only; absent on
             touch and under prefers-reduced-motion. */}

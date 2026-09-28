@@ -277,137 +277,162 @@
 }
 
 /* ============================================================
-   PAGE TRANSITIONS — a leaf of the book turning
-   (React <ViewTransition default="page">, layout.tsx)
+   THE SPELLBOOK — page layout (src/components/book/Book.tsx)
 
-   WHY VIEW TRANSITIONS AND NOT FRAMER MOTION. The App Router unmounts the
-   outgoing page the instant the new one commits, so an AnimatePresence exit
-   animation has nothing left to animate unless the router is frozen with
-   internal APIs. The View Transitions API instead hands us a live SNAPSHOT
-   of the old page and of the new one as two layers. We turn the old layer
-   like a page: hinged on its left edge, it swings up and over toward the
-   reader while the new page, lying underneath, lifts out of its shadow.
-
-   Pure compositor work — a transform, a filter and an opacity on two
-   bitmaps — so it holds 60 FPS on phones. The navbar has its own layer
-   (site-nav) and stays perfectly still. Browsers without the API simply
-   navigate instantly.
+   There is no vertical scroll anywhere. The viewport is clamped to exactly
+   one screen and the book lives inside it; pages turn instead.
    ============================================================ */
 
-::view-transition-group(.page) {
-  animation: none;
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+  /* No rubber-band, no pull-to-refresh, no two-finger swipe to go back —
+     every one of those fights a page turn. */
+  overscroll-behavior: none;
 }
 
-::view-transition-image-pair(.page) {
-  isolation: isolate;
+.book-desk {
+  background:
+    radial-gradient(60% 55% at 50% 45%, rgb(58 30 12 / 0.45) 0%, transparent 70%),
+    radial-gradient(120% 90% at 50% 115%, rgb(94 11 21 / 0.3) 0%, transparent 60%),
+    var(--color-void);
 }
 
-::view-transition-old(.page) {
-  z-index: 2;
-  transform-origin: 0% 50%;
-  backface-visibility: hidden;
-  animation: page-turn-away 0.95s cubic-bezier(0.45, 0.05, 0.25, 1) both;
+/* ---------- page sizes ----------
+   A spread is two 0.72-ratio pages, as large as fits with room for the
+   thumb-index tabs and the controls. A phone page IS the screen. */
+.book-stage-spread {
+  --ph: min(calc(100dvh - 6.5rem), calc((100vw - 10rem) / 1.44));
+  height: var(--ph);
+  width: calc(var(--ph) * 1.44);
 }
 
-::view-transition-new(.page) {
-  z-index: 1;
-  animation: page-lie-under 0.95s cubic-bezier(0.45, 0.05, 0.25, 1) both;
+.book-stage-single {
+  width: 100vw;
+  height: 100dvh;
 }
 
-/* The turning leaf: it lifts, bows toward you (the page curls — faked with a
-   slight skew), darkens as it tilts away from the lamp, and is gone past the
-   vertical, where its back would show. */
-@keyframes page-turn-away {
-  0% {
-    transform: perspective(2400px) rotateY(0deg) skewY(0deg);
-    filter: brightness(1);
+/* The leather boards the pages are bound into. */
+.book-board {
+  padding: 0.9rem;
+  border-radius: 0.6rem;
+  background-color: #2a120a;
+  background-image: radial-gradient(120% 90% at 30% 20%, #5a2a1a 0%, #331409 50%, #180805 100%);
+  box-shadow:
+    inset 0 0 0 1px rgb(201 162 74 / 0.3),
+    inset 0 0 30px rgb(0 0 0 / 0.7),
+    0 40px 80px -30px rgb(0 0 0 / 0.9),
+    0 0 120px rgb(240 201 106 / 0.08);
+}
+
+/* ---------- the page ---------- */
+
+.book-page {
+  /* Everything inside lays out in cqmin/cqh/cqw against this box. */
+  container-type: size;
+  background-color: #1b140e;
+  background-image:
+    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><filter id='d'><feTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.55 0 0 0 0 0.42 0 0 0 0 0.25 0 0 0 0.13 0'/></filter><rect width='100%' height='100%' filter='url(%23d)'/></svg>"),
+    radial-gradient(120% 95% at 50% 45%, #2b2016 0%, #1d150e 55%, #0f0a06 100%);
+  color: var(--color-parchment);
+}
+
+/* Paper curving down into the binding, on the spine side only. */
+.page-gutter {
+  width: 14%;
+}
+.page-left .page-gutter {
+  right: 0;
+  background: linear-gradient(to left, rgb(0 0 0 / 0.55), rgb(0 0 0 / 0.12) 40%, transparent);
+}
+.page-right .page-gutter {
+  left: 0;
+  background: linear-gradient(to right, rgb(0 0 0 / 0.55), rgb(0 0 0 / 0.12) 40%, transparent);
+}
+.page-single .page-gutter {
+  left: 0;
+  width: 6%;
+  background: linear-gradient(to right, rgb(0 0 0 / 0.4), transparent);
+}
+
+/* The blank back of a phone page as it swings away. */
+.book-paper-back {
+  background:
+    radial-gradient(120% 95% at 50% 45%, #2b2016 0%, #150f09 100%);
+  box-shadow: inset -30px 0 40px -20px rgb(0 0 0 / 0.7);
+}
+
+.book-spine {
+  width: 2.2rem;
+  transform: translateX(-50%);
+  background: linear-gradient(
+    to right,
+    transparent,
+    rgb(0 0 0 / 0.35) 40%,
+    rgb(0 0 0 / 0.5) 50%,
+    rgb(0 0 0 / 0.35) 60%,
+    transparent
+  );
+}
+
+/* ---------- runic glow ---------- */
+
+.rune-glow,
+.page-rune {
+  filter: drop-shadow(0 0 3px rgb(240 201 106 / 0.7));
+}
+
+.verse-glow {
+  filter: drop-shadow(0 0 10px rgb(252 246 186 / 0.35));
+}
+
+/* ---------- chrome around the book ---------- */
+
+.book-tab {
+  background: linear-gradient(to right, #3a180c, #5a2a1a);
+  box-shadow:
+    inset 0 0 0 1px rgb(201 162 74 / 0.35),
+    4px 4px 12px rgb(0 0 0 / 0.5);
+}
+
+/* In the components layer so Tailwind utilities on a control (its text
+   size, its padding) still win over these defaults. */
+@layer components {
+  .book-control {
+    display: inline-flex;
+    height: 2.5rem;
+    min-width: 2.5rem;
+    align-items: center;
+    justify-content: center;
+    border-radius: 9999px;
+    color: var(--color-ember);
+    font-size: 1.4rem;
+    line-height: 1;
+    background: rgb(6 8 11 / 0.55);
+    box-shadow: inset 0 0 0 1px rgb(201 162 74 / 0.35);
+    backdrop-filter: blur(6px);
+    transition: color 0.3s, box-shadow 0.3s, opacity 0.3s;
   }
-  45% {
-    filter: brightness(0.82);
+
+  .book-control:hover:not(:disabled) {
+    color: var(--color-ember-glow);
+    box-shadow:
+      inset 0 0 0 1px rgb(240 201 106 / 0.7),
+      0 0 18px rgb(240 201 106 / 0.35);
   }
-  70% {
-    opacity: 1;
+
+  .book-control:disabled {
+    opacity: 0.25;
   }
-  100% {
-    transform: perspective(2400px) rotateY(-120deg) skewY(-1.5deg);
-    filter: brightness(0.5);
-    opacity: 0;
-  }
-}
 
-/* The next page, in the shadow of the leaf above it until the leaf is gone. */
-@keyframes page-lie-under {
-  from {
-    filter: brightness(0.45);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  ::view-transition-old(.page),
-  ::view-transition-new(.page) {
-    animation: none;
-  }
-}
-
-/* ============================================================
-   PARCHMENT UNFOLD — scroll-driven
-
-   Every section after a page's opener swings down from a hinge at its top
-   edge as it enters, like a folded sheet of parchment opening toward you.
-   It is a CSS scroll-driven animation (animation-timeline: view()): no
-   scroll listener, no React render, no JavaScript at all — the compositor
-   drives it from the scroll position, which is how it holds 60 FPS.
-
-   `backwards` fill and nothing after: once a section has fully unfolded the
-   animation no longer applies ANY transform to it. That matters — a
-   leftover transform would become the containing block for fixed-position
-   descendants and trap them.
-
-   Browsers without scroll-driven animations (older Firefox) show the page
-   exactly as before. So does prefers-reduced-motion.
-   ============================================================ */
-
-@media (prefers-reduced-motion: no-preference) {
-  @supports (animation-timeline: view()) {
-    main {
-      overflow-x: clip;
+  /* On a phone the controls sit over the page foot: keep them quiet. */
+  @media not ((min-width: 900px) and (min-aspect-ratio: 1/1)) {
+    .book-control {
+      height: 2.1rem;
+      min-width: 2.1rem;
+      opacity: 0.75;
     }
-
-    /* What shows in the gap while a sheet is still folded back: the dark of
-       the book's interior rather than the ivory canvas. Opt-in, because pages
-       whose sections have no background of their own (Adventure, Tech) rely
-       on that ivory for their text. */
-    main[data-unfold-dark] {
-      background-color: var(--color-void);
-    }
-
-    /* Sections only — a page built from bare divs (Contact) keeps its own
-       entrance animation. The second selector reaches sections grouped in a
-       wrapper, like the home page's shared navy band. */
-    main > section:not(:first-child),
-    main > div:not(:first-child) > section {
-      transform-origin: 50% 0%;
-      animation: parchment-unfold linear backwards;
-      animation-timeline: view();
-      /* From the moment the top edge enters to when it reaches ~45% up the
-         screen. A length rather than a percentage, so a very tall section
-         unfolds at the same pace as a short one. */
-      animation-range: cover 0% cover 45vh;
-    }
-  }
-}
-
-@keyframes parchment-unfold {
-  from {
-    opacity: 0.2;
-    transform: perspective(1600px) rotateX(-24deg) scaleY(0.88);
-  }
-  60% {
-    opacity: 1;
-  }
-  to {
-    opacity: 1;
-    transform: perspective(1600px) rotateX(0deg) scaleY(1);
   }
 }
 
