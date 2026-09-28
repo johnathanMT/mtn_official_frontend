@@ -12,6 +12,7 @@ import { Center, useGLTF } from "@react-three/drei";
 import { useReducedMotion, useScroll, type MotionValue } from "motion/react";
 import { Box3, Group, Vector3, type Object3D } from "three";
 import { MEDIA, cloudinaryModelUrl } from "@/config/mediaControl";
+import { useCanvasGuard } from "@/hooks/useCanvasGuard";
 
 const URL = cloudinaryModelUrl(MEDIA.landing.zawgyi.src, {
   resourceType: MEDIA.landing.zawgyi.resourceType,
@@ -164,6 +165,13 @@ export default function ProfileZawgyi3D() {
   });
   const [turns, setTurns] = useState(0);
   const mounted = useIsClient();
+  /* Pauses the render loop off-screen; drops the canvas if the GPU gives up. */
+  const {
+    ref: guardRef,
+    lost: contextLost,
+    frameloop,
+    onCreated: onGuardCreated,
+  } = useCanvasGuard<HTMLDivElement>();
 
   /* Preload on mount, not at module scope. Next evaluates this module when it
      prefetches any route that contains it, so a module-level preload pulled
@@ -213,30 +221,36 @@ export default function ProfileZawgyi3D() {
         className="relative z-10 block h-64 w-full cursor-pointer border-0 bg-transparent p-0 sm:h-72"
       >
         <StageErrorBoundary>
-          <Canvas
-            dpr={[1, 1.5]}
-            gl={{ antialias: true, alpha: true, powerPreference: "high-performance" }}
-            onCreated={({ gl }) => {
-              gl.setClearColor(0x000000, 0);
-            }}
-            camera={{ position: [0, 0.2, 4.2], fov: 32, near: 0.1, far: 40 }}
-            resize={{ scroll: false }}
-            style={{
-              background: "transparent",
-              width: "100%",
-              height: "100%",
-              pointerEvents: "none",
-            }}
-          >
-            <Lights />
-            <Suspense fallback={null}>
-              <ZawgyiModel
-                turns={turns}
-                reducedMotion={reducedMotion}
-                scrollProgress={scrollYProgress}
-              />
-            </Suspense>
-          </Canvas>
+          <div ref={guardRef} className="h-full w-full">
+            {!contextLost && (
+              <Canvas
+                dpr={[1, 1.5]}
+                frameloop={frameloop}
+                gl={{ antialias: true, alpha: true, powerPreference: "default" }}
+                onCreated={(state) => {
+                  state.gl.setClearColor(0x000000, 0);
+                  onGuardCreated(state);
+                }}
+                camera={{ position: [0, 0.2, 4.2], fov: 32, near: 0.1, far: 40 }}
+                resize={{ scroll: false }}
+                style={{
+                  background: "transparent",
+                  width: "100%",
+                  height: "100%",
+                  pointerEvents: "none",
+                }}
+              >
+                <Lights />
+                <Suspense fallback={null}>
+                  <ZawgyiModel
+                    turns={turns}
+                    reducedMotion={reducedMotion}
+                    scrollProgress={scrollYProgress}
+                  />
+                </Suspense>
+              </Canvas>
+            )}
+          </div>
         </StageErrorBoundary>
       </button>
       <p className="relative z-10 mt-2 text-center font-sans text-[0.58rem] tracking-[0.28em] text-stone-500 uppercase">

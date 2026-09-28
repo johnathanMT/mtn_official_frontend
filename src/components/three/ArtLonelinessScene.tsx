@@ -2067,7 +2067,7 @@ export default function ArtLonelinessScene({
           gl={{
             antialias: true,
             alpha: false,
-            powerPreference: "high-performance",
+            powerPreference: "default",
             toneMapping: ACESFilmicToneMapping,
             toneMappingExposure: 0.94,
           }}

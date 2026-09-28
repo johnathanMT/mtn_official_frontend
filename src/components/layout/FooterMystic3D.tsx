@@ -260,7 +260,7 @@ function MysticCanvas({
   return (
     <Canvas
       dpr={[1, 1.5]}
-      gl={{ antialias: true, alpha: true, powerPreference: "high-performance" }}
+      gl={{ antialias: true, alpha: true, powerPreference: "default" }}
       onCreated={({ gl }) => {
         gl.setClearColor(0x000000, 0);
       }}

@@ -7,13 +7,22 @@
  */
 
 import * as React from "react";
-import { Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Center, useGLTF } from "@react-three/drei";
 import { useReducedMotion, useScroll, type MotionValue } from "motion/react";
 import { Box3, Group, Vector3, type Object3D } from "three";
 import { MEDIA, cloudinaryModelUrl } from "@/config/mediaControl";
+import { useCanvasGuard } from "@/hooks/useCanvasGuard";
 
 const URL = cloudinaryModelUrl(MEDIA.tarot.knight.src, {
   resourceType: MEDIA.tarot.knight.resourceType,
@@ -37,7 +46,11 @@ function subscribeNever() {
 }
 
 function useIsClient() {
-  return useSyncExternalStore(subscribeNever, () => true, () => false);
+  return useSyncExternalStore(
+    subscribeNever,
+    () => true,
+    () => false,
+  );
 }
 
 type Phase = "idle" | "in" | "hold" | "out";
@@ -211,14 +224,46 @@ function Lights({ close }: { close?: boolean }) {
     <>
       <ambientLight intensity={close ? 0.7 : 0.55} color="#f4f1ea" />
       <hemisphereLight args={["#e8e4dc", "#0a0a0a", 0.4]} />
-      <directionalLight position={[2.4, 3.4, 4]} intensity={1.55} color="#fff8f0" />
-      <directionalLight position={[-2.2, 1.4, 2.2]} intensity={0.4} color="#dfe8f5" />
-      <pointLight position={[-1.8, 0.5, 2]} intensity={8} color="#5E0B15" distance={8} decay={2} />
-      <pointLight position={[1.8, 0.8, 2.2]} intensity={7} color="#0B3B4C" distance={8} decay={2} />
+      <directionalLight
+        position={[2.4, 3.4, 4]}
+        intensity={1.55}
+        color="#fff8f0"
+      />
+      <directionalLight
+        position={[-2.2, 1.4, 2.2]}
+        intensity={0.4}
+        color="#dfe8f5"
+      />
+      <pointLight
+        position={[-1.8, 0.5, 2]}
+        intensity={8}
+        color="#5E0B15"
+        distance={8}
+        decay={2}
+      />
+      <pointLight
+        position={[1.8, 0.8, 2.2]}
+        intensity={7}
+        color="#0B3B4C"
+        distance={8}
+        decay={2}
+      />
       {close ? (
-        <pointLight position={[0, 0.2, 3.6]} intensity={18} color="#5E0B15" distance={12} decay={2} />
+        <pointLight
+          position={[0, 0.2, 3.6]}
+          intensity={18}
+          color="#5E0B15"
+          distance={12}
+          decay={2}
+        />
       ) : (
-        <pointLight position={[0, 0.4, 3.2]} intensity={10} color="#5E0B15" distance={8} decay={2} />
+        <pointLight
+          position={[0, 0.4, 3.2]}
+          intensity={10}
+          color="#5E0B15"
+          distance={8}
+          decay={2}
+        />
       )}
     </>
   );
@@ -258,37 +303,56 @@ function KnightCanvas({
   scrollY?: MotionValue<number>;
   reducedMotion?: boolean;
 }) {
+  /* Pauses the render loop off-screen; drops the canvas if the GPU gives up. */
+  const {
+    ref: guardRef,
+    lost: contextLost,
+    frameloop,
+    onCreated: onGuardCreated,
+  } = useCanvasGuard<HTMLDivElement>();
+
   return (
     <StageErrorBoundary>
-      <Canvas
-        dpr={[1, 1.5]}
-        gl={{ antialias: true, alpha: true, powerPreference: "high-performance" }}
-        camera={{ position: [0, 1.15, cameraZ], fov: CAM_FOV, near: 0.1, far: 80 }}
-        onCreated={({ gl, camera }) => {
-          gl.setClearColor(0x000000, 0);
-          camera.lookAt(0, 0.35, 0);
-          camera.updateProjectionMatrix();
-        }}
-        resize={{ scroll: false }}
-        style={{
-          background: "transparent",
-          width: "100%",
-          height: "100%",
-          pointerEvents: "none",
-        }}
-      >
-        <Lights close={lunge} />
-        <Suspense fallback={null}>
-          <FittedKnight
-            fill={fill}
-            lunge={lunge}
-            onDone={onDone}
-            camZ={cameraZ}
-            scrollY={scrollY}
-            reducedMotion={reducedMotion}
-          />
-        </Suspense>
-      </Canvas>
+      <div ref={guardRef} className="h-full w-full">
+        {!contextLost && (
+          <Canvas
+            dpr={[1, 1.5]}
+            frameloop={frameloop}
+            gl={{ antialias: true, alpha: true, powerPreference: "default" }}
+            camera={{
+              position: [0, 1.15, cameraZ],
+              fov: CAM_FOV,
+              near: 0.1,
+              far: 80,
+            }}
+            onCreated={(state) => {
+              state.gl.setClearColor(0x000000, 0);
+              state.camera.lookAt(0, 0.35, 0);
+              state.camera.updateProjectionMatrix();
+              onGuardCreated(state);
+            }}
+            resize={{ scroll: false }}
+            style={{
+              background: "transparent",
+              width: "100%",
+              height: "100%",
+              pointerEvents: "none",
+            }}
+          >
+            <Lights close={lunge} />
+            <Suspense fallback={null}>
+              <FittedKnight
+                fill={fill}
+                lunge={lunge}
+                onDone={onDone}
+                camZ={cameraZ}
+                scrollY={scrollY}
+                reducedMotion={reducedMotion}
+              />
+            </Suspense>
+          </Canvas>
+        )}
+      </div>
     </StageErrorBoundary>
   );
 }
@@ -304,10 +368,7 @@ function ChargeOverlay({ onDone }: { onDone: () => void }) {
 
   return (
     <div className="fixed inset-0 z-[80] h-svh w-screen overflow-hidden">
-      <div
-        aria-hidden="true"
-        className="absolute inset-0 bg-black/70"
-      />
+      <div aria-hidden="true" className="absolute inset-0 bg-black/70" />
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0"
@@ -395,4 +456,3 @@ export default function FortuneKnight3D() {
     </div>
   );
 }
-

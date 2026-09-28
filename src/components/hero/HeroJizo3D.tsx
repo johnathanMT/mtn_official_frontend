@@ -114,6 +114,7 @@ import {
 } from "three";
 import { MEDIA, cloudinaryModelUrl } from "@/config/mediaControl";
 import { HeroMatrix } from "@/components/hero/HeroMatrix";
+import { useCanvasGuard } from "@/hooks/useCanvasGuard";
 
 /* ===========================================================================
  * CAMERA — every number below is derived from these two
@@ -631,36 +632,56 @@ class CanvasErrorBoundary extends React.Component<
 
 function HeroCanvas() {
   const reducedMotion = useReducedMotion() ?? false;
+  /* Stops rendering once scrolled past, and drops to the flat navy plate if
+     the GPU gives up — see src/hooks/useCanvasGuard.ts. */
+  const {
+    ref: guardRef,
+    lost: contextLost,
+    frameloop,
+    onCreated: onGuardCreated,
+  } = useCanvasGuard<HTMLDivElement>();
 
+  /* The ref stays mounted either way so the observer keeps its target. */
   return (
-    <Canvas
-      dpr={[1, 1.75]}
-      /* No `camera` prop — <PerspectiveCamera makeDefault> below owns it, and
-         a prop here would be configured and then discarded. */
-      gl={{
-        antialias: true,
-        alpha: false,
-        powerPreference: "high-performance",
-        toneMapping: ACESFilmicToneMapping,
-        toneMappingExposure: 1.08,
-      }}
-      resize={{ scroll: false }}
-      style={{ background: BACKGROUND, width: "100%", height: "100%" }}
-    >
-      <PerspectiveCamera
-        makeDefault
-        position={[0, 0, CAM_Z]}
-        fov={CAM_FOV}
-        near={0.1}
-        far={200}
-      />
+    <div ref={guardRef} className="h-full w-full">
+      {!contextLost && (
+        <Canvas
+          /* Capped at 1.5: at 1.75 a 3x phone renders a full-screen buffer
+             ~36% larger for no visible gain under the veil and tone mapping. */
+          dpr={[1, 1.5]}
+          frameloop={frameloop}
+          onCreated={onGuardCreated}
+          /* No `camera` prop — <PerspectiveCamera makeDefault> below owns it,
+             and a prop here would be configured and then discarded. */
+          gl={{
+            antialias: true,
+            alpha: false,
+            /* "default", not "high-performance": on dual-GPU laptops the
+               latter forces a switch to the discrete GPU, which can reset the
+               context. */
+            powerPreference: "default",
+            toneMapping: ACESFilmicToneMapping,
+            toneMappingExposure: 1.08,
+          }}
+          resize={{ scroll: false }}
+          style={{ background: BACKGROUND, width: "100%", height: "100%" }}
+        >
+          <PerspectiveCamera
+            makeDefault
+            position={[0, 0, CAM_Z]}
+            fov={CAM_FOV}
+            near={0.1}
+            far={200}
+          />
 
-      {ORBIT_CONTROLS && <OrbitControls makeDefault />}
+          {ORBIT_CONTROLS && <OrbitControls makeDefault />}
 
-      <Suspense fallback={<Loader />}>
-        <HeroScene reducedMotion={reducedMotion} />
-      </Suspense>
-    </Canvas>
+          <Suspense fallback={<Loader />}>
+            <HeroScene reducedMotion={reducedMotion} />
+          </Suspense>
+        </Canvas>
+      )}
+    </div>
   );
 }
 
