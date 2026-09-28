@@ -14,7 +14,7 @@ export const metadata: Metadata = {
   description: CHAPTER.blurb,
   alternates: { canonical: "/tech" },
   openGraph: {
-    title: "Tech | Myo Thant Naing",
+    title: "Tech | A Mastery Journey of Myo Thant",
     description: CHAPTER.blurb,
     url: "/tech",
   },

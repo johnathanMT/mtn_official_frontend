@@ -50,7 +50,7 @@ const cinzel = Cinzel({
  * ------------------------------------------------------------------------ */
 
 const SITE_NAME = "Myo Thant Naing";
-const SITE_TITLE = "Myo Thant Naing's Official Website";
+const SITE_TITLE = "A Mastery Journey of Myo Thant";
 const SITE_DESCRIPTION =
   "The official website of Myo Thant Naing — a life told in photographs across four chapters: Adventure, Art, Tech and Fortune.";
 
@@ -59,7 +59,7 @@ export const metadata: Metadata = {
 
   title: {
     default: SITE_TITLE,
-    template: "%s | Myo Thant Naing",
+    template: "%s | A Mastery Journey of Myo Thant",
   },
   description: SITE_DESCRIPTION,
 
@@ -161,6 +161,12 @@ const personSchema = {
 };
 
 /* ---------------------------------------------------------------------------
+ * BOOK INTRO FLAG — keep the key in sync with BOOK_STORAGE_KEY in BookIntro.
+ * ------------------------------------------------------------------------ */
+
+const BOOK_SEEN_SCRIPT = `try{if(sessionStorage.getItem("mtn:book")==="open")document.documentElement.dataset.book="open"}catch(e){}`;
+
+/* ---------------------------------------------------------------------------
  * ROOT LAYOUT
  * ------------------------------------------------------------------------ */
 
@@ -168,9 +174,20 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
+      /* The book script below sets data-book on <html> before React hydrates,
+         so the server and client attributes are allowed to differ. */
+      suppressHydrationWarning
       className={`${playfair.variable} ${inter.variable} ${cormorant.variable} ${cinzel.variable} h-full antialiased`}
     >
       <body className="bg-primary text-ink flex min-h-full flex-col font-sans">
+        {/* Runs during parsing, before the book overlay below it is painted:
+            once the book has been opened this session, it is hidden by CSS
+            and never flashes. See BookIntro.tsx. */}
+        <script dangerouslySetInnerHTML={{ __html: BOOK_SEEN_SCRIPT }} />
+        {/* Without JavaScript the book can never open — so do not show it. */}
+        <noscript>
+          <style>{`.book-intro{display:none!important}`}</style>
+        </noscript>
         <script
           type="application/ld+json"
           /* Escape "<" so no value can ever close the <script> early. The

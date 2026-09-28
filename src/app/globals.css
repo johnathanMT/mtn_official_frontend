@@ -277,43 +277,68 @@
 }
 
 /* ============================================================
-   PAGE TRANSITIONS  (React <ViewTransition default="page">, layout.tsx)
+   PAGE TRANSITIONS — a leaf of the book turning
+   (React <ViewTransition default="page">, layout.tsx)
 
-   A film dissolve, not an app slide: the outgoing page softens and fades
-   while the incoming one settles up from 14px. Composited by the browser on
-   the GPU, so it costs the main thread nothing, and it only runs on
-   navigation — never on first load, so it cannot delay LCP.
+   WHY VIEW TRANSITIONS AND NOT FRAMER MOTION. The App Router unmounts the
+   outgoing page the instant the new one commits, so an AnimatePresence exit
+   animation has nothing left to animate unless the router is frozen with
+   internal APIs. The View Transitions API instead hands us a live SNAPSHOT
+   of the old page and of the new one as two layers. We turn the old layer
+   like a page: hinged on its left edge, it swings up and over toward the
+   reader while the new page, lying underneath, lifts out of its shadow.
 
-   The group itself is not animated: two pages of different heights would
-   otherwise be stretched into each other mid-flight.
+   Pure compositor work — a transform, a filter and an opacity on two
+   bitmaps — so it holds 60 FPS on phones. The navbar has its own layer
+   (site-nav) and stays perfectly still. Browsers without the API simply
+   navigate instantly.
    ============================================================ */
 
 ::view-transition-group(.page) {
   animation: none;
 }
 
+::view-transition-image-pair(.page) {
+  isolation: isolate;
+}
+
 ::view-transition-old(.page) {
-  animation: page-out 0.42s var(--ease-premium) both;
+  z-index: 2;
+  transform-origin: 0% 50%;
+  backface-visibility: hidden;
+  animation: page-turn-away 0.95s cubic-bezier(0.45, 0.05, 0.25, 1) both;
 }
 
 ::view-transition-new(.page) {
-  animation: page-in 0.78s var(--ease-premium) 0.12s both;
+  z-index: 1;
+  animation: page-lie-under 0.95s cubic-bezier(0.45, 0.05, 0.25, 1) both;
 }
 
-/* The old page sinks into shadow; the new one surfaces out of it — the same
-   "materialising from the dark" the Journal uses, at the scale of a page. */
-@keyframes page-out {
-  to {
+/* The turning leaf: it lifts, bows toward you (the page curls — faked with a
+   slight skew), darkens as it tilts away from the lamp, and is gone past the
+   vertical, where its back would show. */
+@keyframes page-turn-away {
+  0% {
+    transform: perspective(2400px) rotateY(0deg) skewY(0deg);
+    filter: brightness(1);
+  }
+  45% {
+    filter: brightness(0.82);
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    transform: perspective(2400px) rotateY(-120deg) skewY(-1.5deg);
+    filter: brightness(0.5);
     opacity: 0;
-    filter: blur(6px) brightness(0.45);
   }
 }
 
-@keyframes page-in {
+/* The next page, in the shadow of the leaf above it until the leaf is gone. */
+@keyframes page-lie-under {
   from {
-    opacity: 0;
-    filter: blur(8px) brightness(0.5);
-    transform: translate3d(0, 14px, 0);
+    filter: brightness(0.45);
   }
 }
 
@@ -321,6 +346,247 @@
   ::view-transition-old(.page),
   ::view-transition-new(.page) {
     animation: none;
+  }
+}
+
+/* ============================================================
+   PARCHMENT UNFOLD — scroll-driven
+
+   Every section after a page's opener swings down from a hinge at its top
+   edge as it enters, like a folded sheet of parchment opening toward you.
+   It is a CSS scroll-driven animation (animation-timeline: view()): no
+   scroll listener, no React render, no JavaScript at all — the compositor
+   drives it from the scroll position, which is how it holds 60 FPS.
+
+   `backwards` fill and nothing after: once a section has fully unfolded the
+   animation no longer applies ANY transform to it. That matters — a
+   leftover transform would become the containing block for fixed-position
+   descendants and trap them.
+
+   Browsers without scroll-driven animations (older Firefox) show the page
+   exactly as before. So does prefers-reduced-motion.
+   ============================================================ */
+
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    main {
+      overflow-x: clip;
+    }
+
+    /* What shows in the gap while a sheet is still folded back: the dark of
+       the book's interior rather than the ivory canvas. Opt-in, because pages
+       whose sections have no background of their own (Adventure, Tech) rely
+       on that ivory for their text. */
+    main[data-unfold-dark] {
+      background-color: var(--color-void);
+    }
+
+    /* Sections only — a page built from bare divs (Contact) keeps its own
+       entrance animation. The second selector reaches sections grouped in a
+       wrapper, like the home page's shared navy band. */
+    main > section:not(:first-child),
+    main > div:not(:first-child) > section {
+      transform-origin: 50% 0%;
+      animation: parchment-unfold linear backwards;
+      animation-timeline: view();
+      /* From the moment the top edge enters to when it reaches ~45% up the
+         screen. A length rather than a percentage, so a very tall section
+         unfolds at the same pace as a short one. */
+      animation-range: cover 0% cover 45vh;
+    }
+  }
+}
+
+@keyframes parchment-unfold {
+  from {
+    opacity: 0.2;
+    transform: perspective(1600px) rotateX(-24deg) scaleY(0.88);
+  }
+  60% {
+    opacity: 1;
+  }
+  to {
+    opacity: 1;
+    transform: perspective(1600px) rotateX(0deg) scaleY(1);
+  }
+}
+
+/* ============================================================
+   THE BOOK — intro overlay materials (src/components/book/BookIntro.tsx)
+   ============================================================ */
+
+/* Once opened this session the overlay never shows again (the flag is set
+   by an inline script before first paint). */
+html[data-book="open"] .book-intro {
+  display: none;
+}
+
+/* While the book is closed, the page behind it cannot scroll. */
+html:not([data-book="open"]):has(.book-intro) {
+  overflow: hidden;
+}
+
+.book-leather {
+  background-color: #2a120a;
+  background-image:
+    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='l'><feTurbulence type='fractalNoise' baseFrequency='0.75' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.1 0 0 0 0 0.05 0 0 0 0 0.02 0 0 0 0.55 0'/></filter><rect width='100%' height='100%' filter='url(%23l)'/></svg>"),
+    radial-gradient(120% 90% at 30% 20%, #6b3220 0%, #3f1a0f 45%, #1c0906 100%);
+  box-shadow:
+    inset 0 0 38px rgb(0 0 0 / 0.75),
+    inset 0 0 0 1px rgb(201 162 74 / 0.28),
+    0 30px 60px -20px rgb(0 0 0 / 0.8);
+}
+
+.book-parchment {
+  background-color: #e8dcc2;
+  background-image:
+    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='p'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.45 0 0 0 0 0.32 0 0 0 0 0.18 0 0 0 0.18 0'/></filter><rect width='100%' height='100%' filter='url(%23p)'/></svg>"),
+    radial-gradient(130% 100% at 50% 50%, #f3ead3 0%, #e2d2ad 60%, #b99b68 100%);
+  box-shadow: inset 12px 0 24px -12px rgb(60 30 10 / 0.55);
+}
+
+.book-endpaper {
+  background:
+    radial-gradient(circle at 30% 30%, rgb(94 11 21 / 0.55), transparent 55%),
+    radial-gradient(circle at 70% 75%, rgb(11 59 76 / 0.6), transparent 55%),
+    #1a0c08;
+  box-shadow: inset 0 0 30px rgb(0 0 0 / 0.7);
+}
+
+/* Page edges: fine horizontal (right edge) / vertical (top & bottom) lines. */
+.book-pages-edge {
+  background: repeating-linear-gradient(
+      90deg,
+      #d9c9a3 0 1px,
+      #b8a176 1px 2px
+    ),
+    #d9c9a3;
+}
+
+.book-pages-edge-h {
+  background: repeating-linear-gradient(
+      0deg,
+      #d9c9a3 0 1px,
+      #b8a176 1px 2px
+    ),
+    #d9c9a3;
+}
+
+.book-gold-text {
+  background: linear-gradient(180deg, #f6e2a4 0%, #c9a24a 55%, #8a6526 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 1px 0 rgb(0 0 0 / 0.6));
+}
+
+.book-sigil-glow {
+  filter: drop-shadow(0 0 6px rgb(240 201 106 / 0.35));
+  animation: ember-breathe 5.5s ease-in-out infinite;
+}
+
+.book-seal {
+  background: radial-gradient(circle at 35% 30%, #f6e2a4, #c9a24a 55%, #6b4a16);
+  box-shadow:
+    0 0 0 2px rgb(58 26 8 / 0.6),
+    0 0 18px rgb(240 201 106 / 0.6);
+  animation: seal-pulse 2.6s ease-in-out infinite;
+}
+
+.book-sheen {
+  background: linear-gradient(
+    105deg,
+    transparent 35%,
+    rgb(255 236 190 / 0.1) 50%,
+    transparent 65%
+  );
+  background-size: 250% 100%;
+  animation: book-sheen 7s ease-in-out infinite;
+}
+
+.book-aura {
+  background: radial-gradient(
+    circle,
+    rgb(240 201 106 / 0.22) 0%,
+    rgb(201 162 74 / 0.08) 35%,
+    transparent 65%
+  );
+  animation: aura-breathe 6s ease-in-out infinite;
+}
+
+.book-mote {
+  background: #f0c96a;
+  box-shadow: 0 0 6px 1px rgb(240 201 106 / 0.7);
+  opacity: 0;
+  animation-name: mote-rise;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+.book-float {
+  animation: book-float 6s ease-in-out infinite;
+}
+
+@keyframes book-float {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -10px, 0);
+  }
+}
+
+@keyframes seal-pulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 2px rgb(58 26 8 / 0.6),
+      0 0 14px rgb(240 201 106 / 0.45);
+  }
+  50% {
+    box-shadow:
+      0 0 0 2px rgb(58 26 8 / 0.6),
+      0 0 30px rgb(240 201 106 / 0.9);
+  }
+}
+
+@keyframes book-sheen {
+  0%,
+  100% {
+    background-position: 120% 0;
+  }
+  50% {
+    background-position: -20% 0;
+  }
+}
+
+@keyframes aura-breathe {
+  0%,
+  100% {
+    opacity: 0.7;
+    transform: translate(-50%, -50%) scale(0.94);
+  }
+  50% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.04);
+  }
+}
+
+@keyframes mote-rise {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0);
+  }
+  15% {
+    opacity: 0.9;
+  }
+  85% {
+    opacity: 0.5;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(18px, -95vh, 0);
   }
 }
 

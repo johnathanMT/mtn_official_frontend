@@ -63,8 +63,9 @@ const SECURITY_HEADERS = [
 
 /**
  * public/ files are served with `max-age=0, must-revalidate` by default.
- * The scene models live under a versioned folder (models/art/v1/) precisely
- * so they can be cached forever: re-export into v2/ rather than overwriting.
+ * The figure models live under a versioned folder (models/figures/v1/)
+ * precisely so they can be cached forever: re-export into v2/ rather than
+ * overwriting.
  */
 const IMMUTABLE = "public, max-age=31536000, immutable";
 

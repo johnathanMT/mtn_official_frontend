@@ -16,7 +16,7 @@ export const metadata: Metadata = {
   description: CHAPTER.blurb,
   alternates: { canonical: "/fortune" },
   openGraph: {
-    title: "Fortune | Myo Thant Naing",
+    title: "Fortune | A Mastery Journey of Myo Thant",
     description: CHAPTER.blurb,
     url: "/fortune",
   },

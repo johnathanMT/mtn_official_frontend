@@ -5,6 +5,7 @@
  *
  *  Strict top-to-bottom order. Nothing else lives on this page.
  *
+ *    0. BookIntro         the closed spellbook overlay, once per session
  *    1. NameHero          full-screen 3D plate, compact name top-left
  *    2. ProfileSection    dark grey grid, hexagon portrait
  *    3. PillarGallery     six vertical accordion cards, full width
@@ -35,11 +36,16 @@ import TarotDestiny from "@/components/sections/TarotDestiny";
 import ModernArtCollage from "@/components/sections/ModernArtCollage";
 import DeveloperPortal from "@/components/ui/DeveloperPortal";
 import PremiumFooter from "@/components/layout/PremiumFooter";
+import BookIntro from "@/components/book/BookIntro";
 
 export default function Home() {
   return (
     <>
-      <main id="main">
+      {/* The closed spellbook. Server-rendered on top of the page so the
+          page itself still paints (and is crawled) underneath. */}
+      <BookIntro />
+
+      <main id="main" data-unfold-dark>
         <NameHero />
         <ProfileSection />
         <PillarGallery />

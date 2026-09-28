@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import ChapterHero from "@/components/chapter/ChapterHero";
-import ArtLonelinessMount from "@/components/three/ArtLonelinessMount";
 import { MEDIA, getGallery } from "@/config/mediaControl";
 import { chapterEyebrow, getChapter } from "@/config/navigation";
 
@@ -11,7 +10,7 @@ export const metadata: Metadata = {
   description: CHAPTER.blurb,
   alternates: { canonical: "/art" },
   openGraph: {
-    title: "Art | Myo Thant Naing",
+    title: "Art | A Mastery Journey of Myo Thant",
     description: CHAPTER.blurb,
     url: "/art",
   },
@@ -29,13 +28,19 @@ export default function ArtPage() {
         cover={MEDIA.chapters.art}
       />
 
-      {/* The verse used to live in the section below. It is now an overlay on
-          the canvas itself, so it reads as part of the place rather than as a
-          caption underneath it. */}
-      <ArtLonelinessMount />
-
-      {/* How-to-look hints now live on the canvas itself, where they can
-          differ for mouse and touch. */}
+      {/* The old 3D coastline was removed in the spellbook overhaul. These
+          pages are left blank on purpose, ready for the new chapter. */}
+      <section
+        aria-label="Blank pages"
+        className="bg-void grain px-6 py-24 text-center sm:px-8 lg:py-32"
+      >
+        <p className="font-epic text-ember text-glow-ember text-[0.7rem] tracking-[0.32em] uppercase">
+          Folio · Art
+        </p>
+        <p className="font-script text-parchment/80 mx-auto mt-6 max-w-xl text-[clamp(1.2rem,2vw,1.6rem)] leading-relaxed italic">
+          The ink on these pages is still drying.
+        </p>
+      </section>
       {photos.length > 0 ? (
         <section className="bg-[#0d0725] px-6 py-14 sm:px-8 lg:px-12 lg:py-20">
           <div className="mx-auto flex max-w-2xl flex-col gap-3">

@@ -9,7 +9,7 @@ export const metadata: Metadata = {
   description: "Correspondence for Myo Thant Naing.",
   alternates: { canonical: "/contact" },
   openGraph: {
-    title: "Contact | Myo Thant Naing",
+    title: "Contact | A Mastery Journey of Myo Thant",
     description: "Correspondence for Myo Thant Naing.",
     url: "/contact",
   },
