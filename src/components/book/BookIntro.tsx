@@ -246,7 +246,7 @@ export default function BookIntro() {
   return (
     <div
       ref={scope}
-      className="book-intro fixed inset-0 z-[100] overflow-hidden"
+      className="book-intro pointer-events-none fixed inset-0 z-[100] overflow-hidden"
       role="dialog"
       aria-modal="true"
       aria-label={t.intro.dialog}
@@ -501,7 +501,7 @@ export default function BookIntro() {
             onClick={() => void open()}
             disabled={phase !== "closed"}
             aria-label={t.intro.open}
-            className="absolute inset-0 z-10 cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-offset-8 focus-visible:outline-[#c9a24a]"
+            className="pointer-events-auto absolute inset-0 z-10 cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-offset-8 focus-visible:outline-[#c9a24a]"
           />
 
         </div>
@@ -557,7 +557,7 @@ export default function BookIntro() {
               finish,
             );
           }}
-          className="font-sans text-[0.6rem] tracking-[0.24em] text-[#e8dcc2]/40 uppercase transition-colors hover:text-[#e8dcc2]/80"
+          className="pointer-events-auto font-sans text-[0.6rem] tracking-[0.24em] text-[#e8dcc2]/40 uppercase transition-colors hover:text-[#e8dcc2]/80"
         >
           {t.intro.skip}
         </button>

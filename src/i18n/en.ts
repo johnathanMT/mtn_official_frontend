@@ -27,6 +27,9 @@ export const en = {
     opensNewTab: "(opens in a new tab)",
     playVideo: "Play video",
     enlarge: "Lift the image from the page",
+    lamps: "Lamps",
+    lampLeft: "Left lamp — wick",
+    lampRight: "Right lamp — wick",
   },
 
   intro: {
@@ -46,6 +49,7 @@ export const en = {
     lastPage: "Back to the last page",
     portal: "Enter the Developer Website",
     portalSub: "myothant.dev · opens in a new tab",
+    gateHint: "Touch the stone gate to pass through · the scraps of paper to read on",
   },
 
   chapters: {
@@ -239,5 +243,8 @@ export const en = {
     connect: "Connect",
     restart: "Return to the first page",
     rights: "All rights reserved.",
+    /** Printed in Myanmar in both editions — the book's own last word. */
+    endTitle: "ပြီးပါပြီ",
+    endSub: "The End",
   },
 } as const;

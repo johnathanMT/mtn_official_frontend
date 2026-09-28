@@ -86,6 +86,8 @@ export interface PageDef {
   /** Marks the first page of a chapter (or other jump target). */
   anchor?: BookTarget;
   bleed?: boolean;
+  /** "dark": a darker, more aged page — the last one. */
+  tone?: "dark";
   render: (ctx: PageCtx) => ReactNode;
 }
 
@@ -922,10 +924,22 @@ export const PAGES: readonly PageDef[] = [
   {
     key: "colophon",
     head: (t) => t.colophon.head,
-    /* The global footer lives here now, and only here: the last page. */
+    tone: "dark",
+    /* The global footer lives here now, and only here: the last page —
+       darker and older than the rest, and headed "ပြီးပါပြီ" (The End). */
     render: ({ goTo, pageOf, t }) => (
       <footer className="flex h-full flex-col">
-        <p className="font-script text-parchment text-[clamp(1.1rem,4.6cqmin,1.9rem)] leading-[1.25] italic">
+        <div className="text-center">
+          <p
+            lang="my"
+            className="font-myanmar text-ember-glow text-glow-ember text-[clamp(1.8rem,9cqmin,3.6rem)] leading-[1.35]"
+          >
+            {t.colophon.endTitle}
+          </p>
+          {t.colophon.endSub ? <p className={`${EYEBROW} text-ember/70 mt-[0.6cqmin]`}>{t.colophon.endSub}</p> : null}
+        </div>
+        <Rule />
+        <p className="font-script text-parchment text-[clamp(0.95rem,3.8cqmin,1.6rem)] leading-[1.25] italic">
           {t.manifesto.lineA};
           <br />
           <span className="text-ember-glow">{t.manifesto.lineB}</span>
@@ -976,7 +990,7 @@ export const PAGES: readonly PageDef[] = [
             </ul>
           </div>
         </div>
-        <p className={`${BODY} mt-[4cqmin] text-[clamp(0.8rem,2.6cqmin,1.05rem)]`}>{t.colophon.brandLine}</p>
+        <p className={`${BODY} mt-[3cqmin] text-[clamp(0.75rem,2.4cqmin,1rem)]`}>{t.colophon.brandLine}</p>
         <div className="mt-auto flex items-end justify-between gap-[3cqmin]">
           <p className="font-sans text-parchment/60 text-[clamp(0.52rem,1.8cqmin,0.7rem)] tracking-[0.04em]">
             © {COPYRIGHT_YEAR} {t.about.name}. {t.colophon.rights}

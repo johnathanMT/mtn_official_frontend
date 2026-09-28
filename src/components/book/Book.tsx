@@ -75,7 +75,7 @@ import {
 import dynamic from "next/dynamic";
 
 import ChapterCorners from "@/components/book/ChapterCorners";
-import { registerLightOverlay } from "@/components/book/DeskScene";
+import { registerDarkOverlay, registerLightOverlay, setDeskPaused, setLampLevel, useLampLevels } from "@/components/book/DeskScene";
 import EndScene from "@/components/book/EndScene";
 import PageFrame, { toRoman, type PageSide } from "@/components/book/PageFrame";
 import { PAGES, type BookTarget, type PageCtx } from "@/components/book/pages";
@@ -193,35 +193,6 @@ function constrain(p: Pt, W: number, H: number, cy: number): Pt {
   return [x, y];
 }
 
-/** The rectangle W×H, clipped to the half-plane where side(p) >= 0. */
-function clipRect(W: number, H: number, side: (p: Pt) => number): Pt[] {
-  const rect: Pt[] = [
-    [0, 0],
-    [W, 0],
-    [W, H],
-    [0, H],
-  ];
-  const out: Pt[] = [];
-  for (let i = 0; i < 4; i += 1) {
-    const a = rect[i]!;
-    const b = rect[(i + 1) % 4]!;
-    const fa = side(a);
-    const fb = side(b);
-    if (fa >= 0) out.push(a);
-    if (fa >= 0 !== fb >= 0) {
-      const k = fa / (fa - fb);
-      out.push([a[0] + k * (b[0] - a[0]), a[1] + k * (b[1] - a[1])]);
-    }
-  }
-  return out;
-}
-
-const EMPTY_CLIP = "polygon(0 0, 0 0, 0 0)";
-const poly = (pts: Pt[]) =>
-  pts.length < 3
-    ? EMPTY_CLIP
-    : `polygon(${pts.map(([x, y]) => `${x.toFixed(1)}px ${y.toFixed(1)}px`).join(",")})`;
-
 /** A gradient strip laid along a line: its left edge on the line through q,
     extending in direction m. For a strip whose transform-origin is its
     top-left corner. */
@@ -230,40 +201,91 @@ function stripTransform(q: Pt, m: Pt, length: number) {
   return `translate(${q[0].toFixed(1)}px, ${q[1].toFixed(1)}px) rotate(${angle}rad) translate(0px, ${(-length / 2).toFixed(1)}px)`;
 }
 
+/*
+ * TRANSFORMS ONLY — why the fold is built from rotated frames, not clip-path
+ * ---------------------------------------------------------------------------
+ * Changing a clip-path every frame makes the browser repaint the whole page
+ * it clips — text, photographs and all — 60 times a second. On a phone that
+ * is the difference between a turn that glides and one that stutters.
+ *
+ * So each page lives inside a CLIP FRAME (overflow: hidden) that holds a
+ * LEAF (the page itself). To clip the page to the half-plane on the spine
+ * side of the fold, the frame is made huge, rotated so one of its edges lies
+ * exactly on the fold line, and the leaf inside is counter-rotated so the
+ * page stays where it is. Every frame then changes nothing but transforms,
+ * which the compositor applies to already-painted layers: no repaint.
+ *
+ * The flap needs the same half-plane (the reflection of the lifted corner
+ * lands on the spine side of the fold), so it uses the same frame transform
+ * with its reflection matrix appended to the leaf.
+ */
+
 interface FoldEls {
-  front: HTMLElement | null;
-  back: HTMLElement | null;
+  /** The page being left: its clip frame and leaf. */
+  frontClip: HTMLElement | null;
+  frontLeaf: HTMLElement | null;
+  /** The flap: the page being reached (spread) or the blank paper back. */
+  backClip: HTMLElement | null;
+  backLeaf: HTMLElement | null;
   curl: HTMLElement | null;
   shadow: HTMLElement | null;
 }
 
+const px2 = (v: number) => `${v.toFixed(2)}px`;
+
+/** Size a clip frame to the huge square and point it along the fold. */
+function setFrame(clip: HTMLElement, S: number, M: Pt, angle: number) {
+  clip.style.width = px2(S);
+  clip.style.height = px2(S);
+  clip.style.transform = `translate(${px2(M[0])}, ${px2(M[1])}) rotate(${angle}rad) translate(0px, ${px2(-S / 2)})`;
+}
+
+/** The inverse of setFrame, so the leaf sits back in page coordinates. */
+function leafBase(S: number, M: Pt, angle: number) {
+  return `translate(0px, ${px2(S / 2)}) rotate(${-angle}rad) translate(${px2(-M[0])}, ${px2(-M[1])})`;
+}
+
 /** Draw one frame of the fold. */
 function drawFold(els: FoldEls, W: number, H: number, cy: number, raw: Pt) {
-  const { front, back, curl, shadow } = els;
+  const { frontClip, frontLeaf, backClip, backLeaf, curl, shadow } = els;
   const C: Pt = [W, cy];
   const P = constrain(raw, W, H, cy);
   const dx = P[0] - C[0];
   const dy = P[1] - C[1];
   const len = Math.hypot(dx, dy);
 
+  for (const leaf of [frontLeaf, backLeaf]) {
+    if (leaf) {
+      leaf.style.width = px2(W);
+      leaf.style.height = px2(H);
+    }
+  }
+
   if (len < 0.5) {
-    if (front) front.style.clipPath = "";
-    if (back) back.style.clipPath = EMPTY_CLIP;
+    if (frontClip) clearFrame(frontClip);
+    if (frontLeaf) frontLeaf.style.transform = "";
+    if (backClip) backClip.style.transform = "scale(0)";
     if (shadow) shadow.style.opacity = "0";
     return;
   }
 
   const n: Pt = [dx / len, dy / len];
   const M: Pt = [(C[0] + P[0]) / 2, (C[1] + P[1]) / 2];
-  const side = (p: Pt) => (p[0] - M[0]) * n[0] + (p[1] - M[1]) * n[1];
+  /* The frame's +x axis points along n: the spine side of the fold. */
+  const angle = Math.atan2(n[1], n[0]);
+  const S = Math.hypot(W, H) * 4;
+  const base = leafBase(S, M, angle);
 
   /* FRONT: the part of the sheet still lying flat. */
-  if (front) front.style.clipPath = poly(clipRect(W, H, side));
+  if (frontClip && frontLeaf) {
+    setFrame(frontClip, S, M, angle);
+    frontLeaf.style.transform = base;
+  }
 
   /* BACK: the flap. Reflection across the fold (I − 2nnᵀ) composed with the
-     mirror that turns the sheet's far side the right way round. */
-  const lifted = clipRect(W, H, (p) => -side(p));
-  if (back) {
+     mirror that turns the sheet's far side the right way round — then the
+     same half-plane frame as the front. */
+  if (backClip && backLeaf) {
     const [nx, ny] = n;
     const a = -(1 - 2 * nx * nx);
     const b = 2 * nx * ny;
@@ -272,9 +294,8 @@ function drawFold(els: FoldEls, W: number, H: number, cy: number, raw: Pt) {
     const mn = 2 * (M[0] * nx + M[1] * ny);
     const e = W * (1 - 2 * nx * nx) + mn * nx;
     const f = -2 * W * nx * ny + mn * ny;
-    back.style.transformOrigin = "0 0";
-    back.style.transform = `matrix(${a}, ${b}, ${c}, ${d}, ${e}, ${f})`;
-    back.style.clipPath = poly(lifted.map(([x, y]) => [W - x, y]));
+    setFrame(backClip, S, M, angle);
+    backLeaf.style.transform = `${base} matrix(${a}, ${b}, ${c}, ${d}, ${e}, ${f})`;
   }
 
   /* How far through the turn — 0 lying flat, 1 fully over. */
@@ -286,8 +307,8 @@ function drawFold(els: FoldEls, W: number, H: number, cy: number, raw: Pt) {
      into the flap. */
   if (curl) {
     const width = Math.max(len * 0.55, 24);
-    curl.style.width = `${width}px`;
-    curl.style.height = `${diag}px`;
+    curl.style.width = px2(width);
+    curl.style.height = px2(diag);
     curl.style.transform = stripTransform([W - M[0], M[1]], [n[0], -n[1]], diag);
     curl.style.opacity = String(0.35 + 0.65 * bend);
   }
@@ -295,18 +316,32 @@ function drawFold(els: FoldEls, W: number, H: number, cy: number, raw: Pt) {
   /* SHADOW the flap throws on the page it uncovers. */
   if (shadow) {
     const width = Math.max(len * 0.45, 20);
-    shadow.style.width = `${width}px`;
-    shadow.style.height = `${diag}px`;
+    shadow.style.width = px2(width);
+    shadow.style.height = px2(diag);
     shadow.style.transform = stripTransform(M, [-n[0], -n[1]], diag);
     shadow.style.opacity = String(0.9 * bend);
   }
 }
 
-function clearFold(el: HTMLElement | null) {
-  if (!el) return;
-  el.style.clipPath = "";
-  el.style.transform = "";
-  el.style.transformOrigin = "";
+function clearFrame(clip: HTMLElement) {
+  clip.style.width = "";
+  clip.style.height = "";
+  clip.style.transform = "";
+}
+
+/** Back to rest: frame the size of the page, leaf untransformed. */
+function clearFold(section: HTMLElement | null) {
+  if (!section) return;
+  section.style.transform = "";
+  section.style.transformOrigin = "";
+  const clip = section.firstElementChild as HTMLElement | null;
+  const leaf = clip?.firstElementChild as HTMLElement | null;
+  if (clip) clearFrame(clip);
+  if (leaf) {
+    leaf.style.transform = "";
+    leaf.style.width = "";
+    leaf.style.height = "";
+  }
 }
 
 /* ---------------------------------------------------------------------------
@@ -375,9 +410,10 @@ function PageSlot({
   const onRight = role === "right" || role === "front" || role === "back";
   const shown = role !== "none" && role !== "preload";
   const z = role === "back" ? 25 : role === "front" ? 20 : 10;
+  const turning = role === "front" || role === "back";
 
-  /* transform and clip-path are NEVER set here — the fold writes them
-     imperatively, and React must not fight it for those two properties. */
+  /* Transforms are NEVER set here — the fold writes them imperatively on the
+     clip frame and leaf, and React must not fight it for them. */
   const style: CSSProperties = {
     left: spread && onRight ? "50%" : 0,
     width: spread ? "50%" : "100%",
@@ -396,12 +432,16 @@ function PageSlot({
       className="absolute top-0 h-full"
       style={style}
     >
+      {/* Clip frame > leaf — see "TRANSFORMS ONLY" above drawFold. */}
+      <div data-clip className={`absolute top-0 left-0 h-full w-full origin-top-left overflow-hidden ${turning ? "will-change-transform" : ""}`}>
+      <div data-leaf className={`absolute top-0 left-0 h-full w-full origin-top-left ${turning ? "will-change-transform" : ""}`}>
       <PageFrame
         side={side}
         folio={ctx.lang === "my" ? localDigits(n, "my") : toRoman(n)}
         pageLabel={fmt(ctx.t.ui.page, { n: localDigits(n, ctx.lang) })}
         head={page.head?.(ctx.t)}
         bleed={page.bleed}
+        tone={page.tone}
       >
         {page.render({ ...ctx, active: role !== "none" })}
       </PageFrame>
@@ -411,6 +451,8 @@ function PageSlot({
         data-curl
         className="page-curl pointer-events-none absolute top-0 left-0 origin-top-left opacity-0"
       />
+      </div>
+      </div>
     </section>
   );
 }
@@ -440,7 +482,10 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
   const turnRef = useRef<Turn | null>(null);
   const deskControls = useAnimationControls();
   const lightRef = useRef<HTMLDivElement>(null);
+  const darkRef = useRef<HTMLDivElement>(null);
   useEffect(() => registerLightOverlay(lightRef.current), []);
+  useEffect(() => registerDarkOverlay(darkRef.current), []);
+  const lampLevels = useLampLevels();
 
   const unitOf = useCallback((p: number) => (spread ? Math.floor((p + 1) / 2) : p), [spread]);
   const unit = unitOf(page);
@@ -467,9 +512,25 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
     if (!tr) return;
     const front = slots.current.get(spread ? 2 * tr.a : tr.a) ?? null;
     const back = spread ? (slots.current.get(2 * tr.b - 1) ?? null) : paperBackRef.current;
-    const curl = spread ? (back?.querySelector<HTMLElement>("[data-curl]") ?? null) : paperCurlRef.current;
+    const frontClip = (front?.firstElementChild as HTMLElement | null) ?? null;
+    const backClip = (back?.firstElementChild as HTMLElement | null) ?? null;
+    const backLeaf = (backClip?.firstElementChild as HTMLElement | null) ?? null;
+    const curl = spread ? (backLeaf?.querySelector<HTMLElement>("[data-curl]") ?? null) : paperCurlRef.current;
     const { W, H } = pageSize();
-    drawFold({ front, back, curl, shadow: shadowRef.current }, W, H, tr.top ? 0 : H, [px.get(), py.get()]);
+    drawFold(
+      {
+        frontClip,
+        frontLeaf: (frontClip?.firstElementChild as HTMLElement | null) ?? null,
+        backClip,
+        backLeaf,
+        curl,
+        shadow: shadowRef.current,
+      },
+      W,
+      H,
+      tr.top ? 0 : H,
+      [px.get(), py.get()],
+    );
   }, [pageSize, px, py, spread]);
 
   /* Redraw whenever the corner moves — batched into Motion's render step,
@@ -489,6 +550,9 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
      before the settled roles paint. */
   useLayoutEffect(() => {
     turnRef.current = turn;
+    /* The WebGL desk holds still while a page turns: the GPU belongs to the
+       paper for that second. Nobody sees a flame pause for one turn. */
+    setDeskPaused(Boolean(turn));
     if (turn) {
       draw();
       return;
@@ -498,6 +562,7 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
       const curl = el.querySelector<HTMLElement>("[data-curl]");
       if (curl) curl.style.opacity = "0";
     });
+    clearFold(paperBackRef.current);
     if (shadowRef.current) shadowRef.current.style.opacity = "0";
   }, [turn, draw]);
 
@@ -829,14 +894,24 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
   return (
     <div id="main" lang={lang} className="book-root desk-wood fixed inset-0 h-dvh w-screen overflow-hidden">
       <DeskBoundary>
-        <DeskScene mode={closed ? "closed" : "book"} chapter={chapter} />
+        <DeskScene
+          mode={closed ? "closed" : "book"}
+          chapter={chapter}
+          onReadAgain={() => reopen(0)}
+          onLastPage={() => reopen(N - 1)}
+        />
       </DeskBoundary>
       <h1 className="sr-only">{t.intro.titleLines.join(" ")}</h1>
 
-      <motion.div animate={deskControls} className="relative z-10 flex h-full w-full items-center justify-center">
+      {/* The layer the book sits in ignores the pointer, so taps in the desk
+          margins reach the WebGL lamps beneath; the book itself takes them. */}
+      <motion.div
+        animate={deskControls}
+        className={`pointer-events-none relative z-10 flex h-full w-full justify-center ${spread ? "items-center" : "items-start pt-3"}`}
+      >
         <div
           data-desk-caster="book"
-          className={`book-body relative ${spread ? "book-board" : "book-board-single"}`}
+          className={`book-body pointer-events-auto relative ${spread ? "book-board" : "book-board-single"}`}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={endDrag}
@@ -883,10 +958,14 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
               <div
                 ref={paperBackRef}
                 aria-hidden="true"
-                className="book-paper-back pointer-events-none absolute inset-0"
-                style={{ zIndex: 25, clipPath: EMPTY_CLIP, display: turn ? undefined : "none" }}
+                className="pointer-events-none absolute inset-0"
+                style={{ zIndex: 25, display: turn ? undefined : "none" }}
               >
-                <div ref={paperCurlRef} className="page-curl absolute top-0 left-0 origin-top-left opacity-0" />
+                <div className="absolute top-0 left-0 h-full w-full origin-top-left overflow-hidden will-change-transform" style={{ transform: "scale(0)" }}>
+                  <div className="book-paper-back absolute top-0 left-0 h-full w-full origin-top-left will-change-transform">
+                    <div ref={paperCurlRef} className="page-curl absolute top-0 left-0 origin-top-left opacity-0" />
+                  </div>
+                </div>
               </div>
             ) : null}
 
@@ -923,6 +1002,8 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
                 falling away into the dark — its strength follows the same
                 flicker as the WebGL flames (registerLightOverlay). */}
             <div aria-hidden="true" className="book-room-dark pointer-events-none absolute inset-0 z-[33]" />
+            {/* The room as the lamps are turned down: opacity from DeskScene. */}
+            <div ref={darkRef} aria-hidden="true" className="pointer-events-none absolute inset-0 z-[33] bg-black opacity-0" />
             <div ref={lightRef} aria-hidden="true" className="book-candlelight pointer-events-none absolute inset-0 z-[34]" />
 
             <ChapterCorners chapter={chapter} spread={spread} />
@@ -1008,6 +1089,24 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
       ) : null}
 
       {closed ? <EndScene onReadAgain={() => reopen(0)} onLastPage={() => reopen(N - 1)} /> : null}
+
+      {/* The lamps, for keyboards and screen readers: the same wicks the
+          reader can turn on the desk itself. */}
+      <fieldset className="sr-only">
+        <legend>{t.ui.lamps}</legend>
+        {([0, 1] as const).map((i) => (
+          <label key={i}>
+            {i === 0 ? t.ui.lampLeft : t.ui.lampRight}
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={Math.round(lampLevels[i] * 100)}
+              onChange={(e) => setLampLevel(i, Number(e.target.value) / 100)}
+            />
+          </label>
+        ))}
+      </fieldset>
 
       <p aria-live="polite" className="sr-only">
         {turn || closed ? "" : fmt(t.ui.pageOf, { n: localDigits(page + 1, lang), total: localDigits(N, lang) })}

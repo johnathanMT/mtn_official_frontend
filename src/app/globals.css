@@ -327,9 +327,16 @@ body {
 
 /* A phone page leaves a thin border of desk showing on every side, so the
    book always reads as an object lying on the table. */
+/* A phone page sits at the top with a thin border of desk around it, and
+   leaves a strip of desk below where the lamps and the chapter's objects
+   stand. */
 .book-stage-single {
   width: calc(100vw - 1.5rem);
-  height: calc(100dvh - 1.5rem);
+  height: calc(100dvh - 1.5rem - var(--desk-strip));
+}
+
+:root {
+  --desk-strip: clamp(7.5rem, 19dvh, 11rem);
 }
 
 .book-board-single {
@@ -418,6 +425,30 @@ html:not([data-book="open"]):has(.book-intro) :is(.book-body, .book-chrome) {
   opacity: 0.85;
 }
 
+/* Phones: plain alpha instead of a blend mode — the page under it changes
+   every frame of a turn, and blending it costs more than it shows. */
+@media (pointer: coarse) {
+  .book-candlelight {
+    mix-blend-mode: normal;
+    background:
+      radial-gradient(70% 60% at 0% 100%, rgb(255 160 80 / 0.12), transparent 70%),
+      radial-gradient(60% 55% at 100% 0%, rgb(255 150 70 / 0.08), transparent 70%);
+  }
+}
+
+/* The last page: the same vellum, darker and older, as if handled most. */
+.page-dark {
+  background-color: #150d07;
+  background-image:
+    radial-gradient(120% 95% at 50% 40%, rgb(40 22 10 / 0.35), rgb(3 1 0 / 0.8) 100%),
+    url("/textures/v1/paper_1k.jpg");
+  background-blend-mode: normal, multiply;
+}
+
+.end-caption {
+  text-shadow: 0 2px 12px rgb(0 0 0 / 0.9);
+}
+
 /* The page away from the flames, sinking into the room's dark. */
 .book-room-dark {
   background: radial-gradient(120% 110% at 30% 70%, transparent 40%, rgb(0 0 0 / 0.45) 100%);
@@ -488,9 +519,10 @@ html:not([data-book="open"]):has(.book-intro) :is(.book-body, .book-chrome) {
     color: var(--color-ember);
     font-size: 1.4rem;
     line-height: 1;
-    background: rgb(6 8 11 / 0.55);
+    /* Solid, not backdrop-filter: a blur over a page that is being turned
+       would be recomputed every frame. */
+    background: rgb(10 7 5 / 0.82);
     box-shadow: inset 0 0 0 1px rgb(201 162 74 / 0.35);
-    backdrop-filter: blur(6px);
     transition: color 0.3s, box-shadow 0.3s, opacity 0.3s;
   }
 

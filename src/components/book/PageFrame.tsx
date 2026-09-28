@@ -72,6 +72,7 @@ export default function PageFrame({
   pageLabel,
   head,
   bleed = false,
+  tone,
   children,
 }: {
   side: PageSide;
@@ -83,10 +84,12 @@ export default function PageFrame({
   head?: string;
   /** Full-bleed plate: the content fills the page under the border. */
   bleed?: boolean;
+  /** "dark": the last page, darker and more aged than the rest. */
+  tone?: "dark";
   children: ReactNode;
 }) {
   return (
-    <div className={`book-page page-${side} relative h-full w-full overflow-hidden`}>
+    <div className={`book-page page-${side} ${tone === "dark" ? "page-dark" : ""} relative h-full w-full overflow-hidden`}>
       {/* The page itself: content, laid out in container units. */}
       <div
         className={
