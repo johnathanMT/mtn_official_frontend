@@ -51,6 +51,7 @@
  * ============================================================================
  */
 
+import * as React from "react";
 import {
   useCallback,
   useEffect,
@@ -71,7 +72,10 @@ import {
   useReducedMotion,
 } from "motion/react";
 
+import dynamic from "next/dynamic";
+
 import ChapterCorners from "@/components/book/ChapterCorners";
+import { registerLightOverlay } from "@/components/book/DeskScene";
 import EndScene from "@/components/book/EndScene";
 import PageFrame, { toRoman, type PageSide } from "@/components/book/PageFrame";
 import { PAGES, type BookTarget, type PageCtx } from "@/components/book/pages";
@@ -80,6 +84,25 @@ import { CHAPTER_RUNES } from "@/config/bookContent";
 import { NAV_LINKS, type ChapterId } from "@/config/navigation";
 import { useDict, useLang, useLangReady } from "@/i18n/language";
 import { fmt, localDigits } from "@/i18n/types";
+
+/* The real desk under the book: WebGL, client-only. Until it loads (or if
+   WebGL is unavailable) the CSS .desk-wood photograph shows instead. */
+const DeskScene = dynamic(() => import("@/components/book/DeskScene"), { ssr: false });
+
+/** No WebGL, or the GPU gives up: drop the desk canvas and keep the book.
+    The CSS .desk-wood photograph underneath is the fallback. */
+class DeskBoundary extends React.Component<{ children: React.ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  componentDidCatch(error: Error) {
+    console.warn("[Book] desk scene unavailable, using the flat desk:", error.message);
+  }
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
 
 /* ---------------------------------------------------------------------------
  * CONSTANTS
@@ -416,6 +439,8 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
   const paperCurlRef = useRef<HTMLDivElement>(null);
   const turnRef = useRef<Turn | null>(null);
   const deskControls = useAnimationControls();
+  const lightRef = useRef<HTMLDivElement>(null);
+  useEffect(() => registerLightOverlay(lightRef.current), []);
 
   const unitOf = useCallback((p: number) => (spread ? Math.floor((p + 1) / 2) : p), [spread]);
   const unit = unitOf(page);
@@ -803,12 +828,15 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
 
   return (
     <div id="main" lang={lang} className="book-root desk-wood fixed inset-0 h-dvh w-screen overflow-hidden">
-      <div aria-hidden="true" className="candle-pool pointer-events-none absolute inset-0" />
+      <DeskBoundary>
+        <DeskScene mode={closed ? "closed" : "book"} chapter={chapter} />
+      </DeskBoundary>
       <h1 className="sr-only">{t.intro.titleLines.join(" ")}</h1>
 
-      <motion.div animate={deskControls} className="flex h-full w-full items-center justify-center">
+      <motion.div animate={deskControls} className="relative z-10 flex h-full w-full items-center justify-center">
         <div
-          className={`relative ${spread ? "book-board" : ""}`}
+          data-desk-caster="book"
+          className={`book-body relative ${spread ? "book-board" : "book-board-single"}`}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={endDrag}
@@ -891,6 +919,12 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
               <div aria-hidden="true" className="book-spine pointer-events-none absolute inset-y-0 left-1/2 z-30" />
             ) : null}
 
+            {/* Candlelight on the paper: warm from the candles' corners,
+                falling away into the dark — its strength follows the same
+                flicker as the WebGL flames (registerLightOverlay). */}
+            <div aria-hidden="true" className="book-room-dark pointer-events-none absolute inset-0 z-[33]" />
+            <div ref={lightRef} aria-hidden="true" className="book-candlelight pointer-events-none absolute inset-0 z-[34]" />
+
             <ChapterCorners chapter={chapter} spread={spread} />
           </div>
 
@@ -927,7 +961,7 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
       {/* ---------------- controls ---------------- */}
       {!closed ? (
         <>
-          <div className="pointer-events-none fixed inset-x-0 bottom-0 z-50 flex items-center justify-between px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-6">
+          <div className="book-chrome pointer-events-none fixed inset-x-0 bottom-0 z-50 flex items-center justify-between px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-6">
             <button
               type="button"
               onClick={prev}
@@ -956,7 +990,7 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
               type="button"
               onClick={() => goToPage(ANCHORS.contents ?? 0)}
               aria-label={t.ui.contents}
-              className="book-control fixed top-[max(0.5rem,env(safe-area-inset-top))] right-3 z-50 text-base"
+              className="book-control book-chrome fixed top-[max(0.5rem,env(safe-area-inset-top))] right-3 z-50 text-base"
             >
               ☰
             </button>
@@ -965,7 +999,7 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
           {spread && !turned ? (
             <p
               aria-hidden="true"
-              className="font-epic text-ember/70 ember-breathe pointer-events-none fixed inset-x-0 top-4 z-50 text-center text-[0.55rem] tracking-[0.3em] uppercase"
+              className="book-chrome font-epic text-ember/70 ember-breathe pointer-events-none fixed inset-x-0 top-4 z-50 text-center text-[0.55rem] tracking-[0.3em] uppercase"
             >
               {t.ui.hint}
             </p>

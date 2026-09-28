@@ -80,6 +80,12 @@ const nextConfig: NextConfig = {
         headers: [{ key: "Cache-Control", value: IMMUTABLE }],
       },
       {
+        /* Desk, leather and paper scans — versioned (textures/v1/) the same
+           way as the models, so they can be cached forever. */
+        source: "/textures/:path*",
+        headers: [{ key: "Cache-Control", value: IMMUTABLE }],
+      },
+      {
         /* The decoder is pinned by filename, not hash, so a month rather
            than forever — long enough to never re-download on a revisit. */
         source: "/draco/:path*",

@@ -296,90 +296,52 @@ body {
    THE DESK — ancient wood, lit by candles
    ============================================================ */
 
-/* Top-down planks: long grain from a stretched turbulence (low frequency
-   along x, high along y), plank seams, and a vignette into shadow. One
-   static background — it paints once. */
+/* The fallback desk — the same photographed wood the WebGL desk uses
+   (Poly Haven "wood_table_worn", CC0), darkened to a candlelit room. Shown
+   before the WebGL desk has loaded, and instead of it without WebGL. */
 .desk-wood {
-  background-color: #1a0f08;
+  background-color: #0b0705;
   background-image:
-    radial-gradient(75% 65% at 50% 45%, transparent 0%, rgb(5 3 2 / 0.55) 70%, rgb(3 2 1 / 0.92) 100%),
-    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='2560' height='400'><filter id='w'><feTurbulence type='fractalNoise' baseFrequency='0.004 0.09' numOctaves='4' seed='7' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.32 0 0 0 0 0.19 0 0 0 0 0.09 0 0 0 0.9 0'/></filter><rect width='100%' height='100%' filter='url(%23w)'/></svg>"),
-    repeating-linear-gradient(180deg, transparent 0 22vh, rgb(0 0 0 / 0.55) 22vh calc(22vh + 2px), transparent calc(22vh + 2px) 22.4vh),
-    linear-gradient(180deg, #3a2414, #2a180c);
-  /* The grain tile is wider than nearly any screen, so its seam never shows. */
-  background-size: 100% 100%, 2560px 400px, 100% 100%, 100% 100%;
+    radial-gradient(70% 60% at 50% 55%, rgb(255 150 70 / 0.1), transparent 65%),
+    radial-gradient(85% 75% at 50% 50%, transparent 30%, rgb(3 2 1 / 0.9) 100%),
+    linear-gradient(rgb(12 7 4 / 0.6), rgb(12 7 4 / 0.6)),
+    url("/textures/v1/desk_diff_1k.jpg");
+  background-size: 100% 100%, 100% 100%, 100% 100%, 900px auto;
 }
 
-/* The warm pool the candles throw, breathing with the flames. */
-.candle-pool {
-  background: radial-gradient(60% 50% at 50% 78%, rgb(255 170 70 / 0.16), transparent 70%);
-  animation: candle-pool 3.4s ease-in-out infinite;
-}
-
-@keyframes candle-pool {
-  0%, 100% { opacity: 0.85; }
-  30% { opacity: 1; }
-  55% { opacity: 0.78; }
-  80% { opacity: 0.95; }
-}
-
-.book-contact-shadow {
-  background: radial-gradient(closest-side, rgb(0 0 0 / 0.75), transparent);
-}
-
-/* ---------- CANDLELIGHT ---------- */
-
-.candle-flame {
-  transform-origin: 50% 100%;
-  animation: candle-flicker 2s ease-in-out infinite;
-}
-
-.candle-flame-body {
-  border-radius: 50% 50% 50% 50% / 62% 62% 38% 38%;
-  background: radial-gradient(
-    ellipse at 50% 72%,
-    #fffbe8 0%,
-    #ffe39a 22%,
-    #ffb347 48%,
-    rgb(255 120 30 / 0.55) 68%,
-    transparent 76%
-  );
-  box-shadow: 0 0 18px 6px rgb(255 170 60 / 0.45);
-}
-
-.candle-halo {
-  transform: translate(-50%, 50%);
-  background: radial-gradient(closest-side, rgb(255 190 90 / 0.3), rgb(255 150 50 / 0.08) 55%, transparent);
-  animation: candle-halo 3s ease-in-out infinite;
-}
-
-@keyframes candle-flicker {
-  0%, 100% { transform: scale(1, 1) skewX(0deg); opacity: 1; }
-  18% { transform: scale(0.94, 1.08) skewX(2deg); }
-  35% { transform: scale(1.04, 0.94) skewX(-3deg); opacity: 0.9; }
-  52% { transform: scale(0.97, 1.12) skewX(1deg); }
-  70% { transform: scale(1.02, 0.96) skewX(-1.5deg); opacity: 0.95; }
-  86% { transform: scale(0.98, 1.05) skewX(2.5deg); }
-}
-
-@keyframes candle-halo {
-  0%, 100% { opacity: 0.85; transform: translate(-50%, 50%) scale(1); }
-  40% { opacity: 1; transform: translate(-50%, 50%) scale(1.06); }
-  70% { opacity: 0.7; transform: translate(-50%, 50%) scale(0.96); }
+/* The room beyond the candles: edges fall away into dark. */
+.book-room-vignette {
+  background: radial-gradient(90% 80% at 50% 50%, transparent 45%, rgb(2 1 1 / 0.75) 100%);
 }
 
 /* ---------- page sizes ----------
    A spread is two 0.72-ratio pages, as large as fits with room for the
    thumb-index tabs and the controls. A phone page IS the screen. */
 .book-stage-spread {
-  --ph: min(calc(100dvh - 6.5rem), calc((100vw - 10rem) / 1.44));
+  /* Smaller than the screen allows, on purpose: the desk around the book —
+     its candles, its objects, its shadows — is part of the page. */
+  --ph: min(calc(100dvh - 9rem), calc((100vw - 22rem) / 1.44));
   height: var(--ph);
   width: calc(var(--ph) * 1.44);
 }
 
+/* A phone page leaves a thin border of desk showing on every side, so the
+   book always reads as an object lying on the table. */
 .book-stage-single {
-  width: 100vw;
-  height: 100dvh;
+  width: calc(100vw - 1.5rem);
+  height: calc(100dvh - 1.5rem);
+}
+
+.book-board-single {
+  border-radius: 0.35rem;
+  box-shadow:
+    0 0 0 3px #1c0c06,
+    0 18px 40px -10px rgb(0 0 0 / 0.9);
+}
+
+/* While the closed book is showing, the open one is not there at all. */
+html:not([data-book="open"]):has(.book-intro) :is(.book-body, .book-chrome) {
+  visibility: hidden;
 }
 
 /* The leather boards the pages are bound into. */
@@ -387,7 +349,11 @@ body {
   padding: 0.9rem;
   border-radius: 0.6rem;
   background-color: #2a120a;
-  background-image: radial-gradient(120% 90% at 30% 20%, #5a2a1a 0%, #331409 50%, #180805 100%);
+  background-image:
+    radial-gradient(120% 90% at 20% 100%, rgb(255 150 70 / 0.18), transparent 60%),
+    linear-gradient(rgb(20 8 4 / 0.5), rgb(20 8 4 / 0.5)),
+    url("/textures/v1/leather_1k.jpg");
+  background-size: 100% 100%, 100% 100%, 520px auto;
   box-shadow:
     inset 0 0 0 1px rgb(201 162 74 / 0.3),
     inset 0 0 30px rgb(0 0 0 / 0.7),
@@ -400,10 +366,15 @@ body {
 .book-page {
   /* Everything inside lays out in cqmin/cqh/cqw against this box. */
   container-type: size;
-  background-color: #1b140e;
+  /* Scanned aged paper (ambientCG "Paper006", CC0), multiplied down to
+     old vellum by candlelight: the fibres, stains and foxing stay visible
+     while the light type reads cleanly on it. */
+  background-color: #2a1c10;
   background-image:
-    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><filter id='d'><feTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.55 0 0 0 0 0.42 0 0 0 0 0.25 0 0 0 0.13 0'/></filter><rect width='100%' height='100%' filter='url(%23d)'/></svg>"),
-    radial-gradient(120% 95% at 50% 45%, #2b2016 0%, #1d150e 55%, #0f0a06 100%);
+    radial-gradient(120% 95% at 50% 45%, rgb(60 38 18 / 0.25), rgb(8 4 2 / 0.55) 100%),
+    url("/textures/v1/paper_1k.jpg");
+  background-size: 100% 100%, 640px auto;
+  background-blend-mode: normal, multiply;
   color: var(--color-parchment);
 }
 
@@ -427,9 +398,29 @@ body {
 
 /* The blank back of a phone page as it swings away. */
 .book-paper-back {
-  background:
-    radial-gradient(120% 95% at 50% 45%, #2b2016 0%, #150f09 100%);
+  background-color: #24170c;
+  background-image:
+    linear-gradient(rgb(10 6 3 / 0.55), rgb(10 6 3 / 0.55)),
+    url("/textures/v1/paper_1k.jpg");
+  background-size: 100% 100%, 640px auto;
+  background-blend-mode: normal, multiply;
   box-shadow: inset -30px 0 40px -20px rgb(0 0 0 / 0.7);
+}
+
+/* Candlelight on the paper, from the two candles at the book's bottom-left
+   and top-right corners. Its opacity is written every frame by DeskScene
+   from the same flicker that drives the WebGL flames. */
+.book-candlelight {
+  background:
+    radial-gradient(70% 60% at 0% 100%, rgb(255 160 80 / 0.34), transparent 70%),
+    radial-gradient(60% 55% at 100% 0%, rgb(255 150 70 / 0.24), transparent 70%);
+  mix-blend-mode: soft-light;
+  opacity: 0.85;
+}
+
+/* The page away from the flames, sinking into the room's dark. */
+.book-room-dark {
+  background: radial-gradient(120% 110% at 30% 70%, transparent 40%, rgb(0 0 0 / 0.45) 100%);
 }
 
 /* The crease of a turning page: dark where the paper folds under, a band
@@ -565,73 +556,12 @@ html[data-lang="my"]:not([data-lang-ready]) .book-root {
   50% { opacity: 1; }
 }
 
-.corner-sway {
-  transform-box: view-box;
-  animation: corner-sway 4.6s ease-in-out infinite;
-}
-@keyframes corner-sway {
-  0%, 100% { transform: rotate(-5deg); }
-  50% { transform: rotate(6deg); }
-}
 
-.corner-unfurl {
-  transform-box: view-box;
-  animation: corner-unfurl 1.6s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-@keyframes corner-unfurl {
-  from { transform: scaleX(0.08); }
-  to { transform: scaleX(1); }
-}
 
-.corner-sweep {
-  animation: corner-sweep 7s ease-in-out infinite;
-}
-@keyframes corner-sweep {
-  0%, 100% { transform: translate(0, 0) rotate(0deg); }
-  35% { transform: translate(-8%, 6%) rotate(-10deg); }
-  70% { transform: translate(5%, -4%) rotate(6deg); }
-}
 
-.corner-materialize {
-  animation: corner-materialize 2.2s ease-out both;
-}
-@keyframes corner-materialize {
-  0% { opacity: 0; transform: translateY(8%) scale(0.96); }
-  60% { opacity: 0.7; }
-  100% { opacity: 1; transform: translateY(0) scale(1); }
-}
 
-.corner-needle {
-  transform-box: view-box;
-  animation: corner-needle 5s ease-in-out infinite;
-}
-@keyframes corner-needle {
-  0% { transform: rotate(-40deg); }
-  20% { transform: rotate(25deg); }
-  40% { transform: rotate(-12deg); }
-  60% { transform: rotate(8deg); }
-  80%, 100% { transform: rotate(0deg); }
-}
 
-.corner-radiate {
-  background: radial-gradient(closest-side, rgb(159 245 218 / 0.35), rgb(240 201 106 / 0.12) 55%, transparent);
-  animation: corner-radiate 3.6s ease-in-out infinite;
-}
-@keyframes corner-radiate {
-  0%, 100% { opacity: 0.55; transform: scale(0.94); }
-  50% { opacity: 1; transform: scale(1.08); }
-}
 
-.corner-rune {
-  display: inline-flex;
-  opacity: 0.3;
-  filter: drop-shadow(0 0 4px rgb(240 201 106 / 0.9));
-  animation: corner-rune 3.2s ease-in-out infinite;
-}
-@keyframes corner-rune {
-  0%, 100% { opacity: 0.25; }
-  40% { opacity: 1; }
-}
 
 /* Bats: a straight flight across, a bob on top of it, flapping wings. */
 .corner-bat-path {
@@ -658,19 +588,6 @@ html[data-lang="my"]:not([data-lang-ready]) .book-root {
 @keyframes corner-wing {
   from { transform: scaleY(1); }
   to { transform: scaleY(-0.35); }
-}
-
-/* Fog: large soft gradients, drifting — no blur filter to repaint. */
-.corner-fog {
-  border-radius: 50%;
-  background: radial-gradient(closest-side, rgb(200 196 214 / 0.2), rgb(160 150 180 / 0.08) 55%, transparent);
-}
-.corner-fog-a { animation: corner-fog 22s ease-in-out infinite; }
-.corner-fog-b { animation: corner-fog 28s ease-in-out -8s infinite reverse; }
-.corner-fog-c { animation: corner-fog 34s ease-in-out -15s infinite; }
-@keyframes corner-fog {
-  0%, 100% { transform: translateX(-6%) scale(1); opacity: 0.7; }
-  50% { transform: translateX(10%) scale(1.12); opacity: 1; }
 }
 
 /* ============================================================
@@ -742,10 +659,15 @@ html:not([data-book="open"]):has(.book-intro) {
 }
 
 .book-leather {
+  /* Scanned leather (Poly Haven "brown_leather", CC0), aged darker, with
+     the candle's warmth raking across it. */
   background-color: #2a120a;
   background-image:
-    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='l'><feTurbulence type='fractalNoise' baseFrequency='0.75' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.1 0 0 0 0 0.05 0 0 0 0 0.02 0 0 0 0.55 0'/></filter><rect width='100%' height='100%' filter='url(%23l)'/></svg>"),
-    radial-gradient(120% 90% at 30% 20%, #6b3220 0%, #3f1a0f 45%, #1c0906 100%);
+    radial-gradient(110% 90% at 15% 95%, rgb(255 150 70 / 0.22), transparent 60%),
+    radial-gradient(120% 100% at 50% 50%, transparent 40%, rgb(0 0 0 / 0.55) 100%),
+    linear-gradient(rgb(40 14 6 / 0.45), rgb(40 14 6 / 0.45)),
+    url("/textures/v1/leather_1k.jpg");
+  background-size: 100% 100%, 100% 100%, 100% 100%, 360px auto;
   box-shadow:
     inset 0 0 38px rgb(0 0 0 / 0.75),
     inset 0 0 0 1px rgb(201 162 74 / 0.28),

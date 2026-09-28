@@ -41,7 +41,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { motion, useAnimate, useReducedMotion } from "motion/react";
 
-import Candles from "@/components/book/Candles";
 import { setLang, useDict, useLang } from "@/i18n/language";
 import { LANGS } from "@/i18n/types";
 
@@ -247,14 +246,16 @@ export default function BookIntro() {
   return (
     <div
       ref={scope}
-      className="book-intro desk-wood fixed inset-0 z-[100] overflow-hidden"
+      className="book-intro fixed inset-0 z-[100] overflow-hidden"
       role="dialog"
       aria-modal="true"
       aria-label={t.intro.dialog}
       lang={lang}
     >
-      {/* The pool of candlelight on the desk, breathing with the flames. */}
-      <div aria-hidden="true" data-atmos className="candle-pool pointer-events-none absolute inset-0" />
+      {/* No background of its own: the book lies on the real WebGL desk
+          (DeskScene), lit by its candles. Only a darkening at the edges of
+          the room is added here. */}
+      <div aria-hidden="true" data-atmos className="book-room-vignette pointer-events-none absolute inset-0" />
       {/* One shared gold gradient for every SVG ornament on the page. */}
       <svg aria-hidden="true" className="absolute h-0 w-0">
         <defs>
@@ -292,21 +293,17 @@ export default function BookIntro() {
       </div>
 
       {/* ---------------- THE BOOK, LYING ON THE DESK ----------------
-          The lower part of the screen belongs to the candles and the hint, so
-          the book is centred in what is left. */}
+          The foot of the screen belongs to the hint, so the book is centred
+          in what is left. data-desk-caster lets the WebGL desk cast the
+          book's shadow and set its candles around it. */}
       <div
-        className="absolute inset-x-0 top-0 bottom-[calc(7rem+12dvh)] flex items-center justify-center"
+        className="absolute inset-x-0 top-0 bottom-[7rem] flex items-center justify-center"
         style={{ perspective: "1800px" }}
       >
         <div className="relative" style={{ transformStyle: "preserve-3d" }}>
-          {/* Contact shadow: the book resting on the wood. */}
-          <div
-            aria-hidden="true"
-            data-atmos
-            className="book-contact-shadow pointer-events-none absolute inset-x-[-8%] bottom-[-7%] h-[16%] rounded-[50%]"
-          />
           <motion.div
             data-book
+            data-desk-caster="intro"
             className="pointer-events-none relative aspect-[5/7] w-[clamp(14rem,58vw,21rem)]"
             style={{
               transformStyle: "preserve-3d",
@@ -446,7 +443,13 @@ export default function BookIntro() {
                   <p className="font-epic book-gold-text text-[clamp(0.55rem,1.9vw,0.72rem)] leading-relaxed tracking-[0.34em] uppercase">
                     {t.intro.titleLines[0]}
                   </p>
-                  <p className="font-script book-gold-text mt-1 text-[clamp(1.1rem,4.2vw,1.55rem)] leading-tight italic">
+                  {/* The Myanmar title is much longer than the English one:
+                      set a size smaller so it holds to two lines. */}
+                  <p
+                    className={`font-script book-gold-text mt-1 leading-tight italic ${
+                      lang === "my" ? "text-[clamp(0.85rem,3.1vw,1.15rem)]" : "text-[clamp(1.1rem,4.2vw,1.55rem)]"
+                    }`}
+                  >
                     {t.intro.titleLines[1]}
                   </p>
                   <span className="mt-2 h-px w-1/3 bg-[linear-gradient(90deg,transparent,#c9a24a,transparent)]" />
@@ -505,7 +508,7 @@ export default function BookIntro() {
       </div>
 
       {/* ---------------- LANGUAGE, on the cover ---------------- */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 bottom-[calc(7rem+12dvh)] z-20 flex items-center justify-center">
+      <div className="pointer-events-none absolute inset-x-0 top-0 bottom-[7rem] z-20 flex items-center justify-center">
         <div className="relative aspect-[5/7] w-[clamp(14rem,58vw,21rem)]">
           {/* The language of the book, set just under the title on the
               cover. It lives in this separate FLAT layer, a twin of the book's
@@ -517,7 +520,7 @@ export default function BookIntro() {
             data-hint
             role="group"
             aria-label={t.ui.language}
-            className="pointer-events-auto absolute top-[25%] left-1/2 flex -translate-x-1/2 gap-[2px] rounded-full bg-black/40 p-[2px] ring-1 ring-[#c9a24a]/55"
+            className={`pointer-events-auto absolute left-1/2 flex ${lang === "my" ? "top-[31%]" : "top-[25%]"} -translate-x-1/2 gap-[2px] rounded-full bg-black/40 p-[2px] ring-1 ring-[#c9a24a]/55`}
           >
             {LANGS.map((l) => (
               <button
@@ -535,11 +538,6 @@ export default function BookIntro() {
             ))}
           </div>
         </div>
-      </div>
-
-      {/* ---------------- CANDLES, in front of the book ---------------- */}
-      <div data-atmos className="pointer-events-none absolute inset-x-0 bottom-[calc(6.2rem+env(safe-area-inset-bottom))] flex justify-center">
-        <Candles className="h-[14dvh] w-[min(50vw,16rem)]" />
       </div>
 
       {/* ---------------- HINT + SKIP ---------------- */}

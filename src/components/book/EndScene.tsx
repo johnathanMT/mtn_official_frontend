@@ -20,7 +20,6 @@
 
 import { motion, useReducedMotion } from "motion/react";
 
-import Candles from "@/components/book/Candles";
 import { DEVELOPER_PORTAL } from "@/config/navigation";
 import { useDict } from "@/i18n/language";
 
@@ -37,6 +36,7 @@ function BackCover({ label }: { label: string }) {
     <div
       role="img"
       aria-label={label}
+      data-desk-caster="end"
       className="book-leather relative aspect-[5/7] h-full rounded-l-md shadow-[0_30px_60px_-20px_rgb(0_0_0/0.9)]"
     >
       {/* Page block showing along the fore-edge (the book lies face-down). */}
@@ -75,8 +75,10 @@ export default function EndScene({
   const reduce = useReducedMotion() ?? false;
 
   return (
-    <div className="desk-wood fixed inset-0 z-[60] flex h-dvh w-screen flex-col items-center justify-center gap-[3dvh] overflow-hidden px-4 pb-[max(1rem,env(safe-area-inset-bottom))] landscape:flex-row landscape:gap-[6vw]">
-      <div aria-hidden="true" className="candle-pool pointer-events-none absolute inset-0" />
+    <div className="fixed inset-0 z-[60] flex h-dvh w-screen flex-col items-center justify-center gap-[3dvh] overflow-hidden px-4 pb-[max(1rem,env(safe-area-inset-bottom))] landscape:flex-row landscape:gap-[6vw]">
+      {/* The desk and candles are the WebGL DeskScene underneath; the
+          portal's teal light on the wood is a light there too. */}
+      <div aria-hidden="true" className="book-room-vignette pointer-events-none absolute inset-0" />
 
       {/* ---------------- the closed book ---------------- */}
       <motion.div
@@ -154,8 +156,6 @@ export default function EndScene({
         <span className="text-parchment/50 mt-1 font-sans text-[0.62rem] tracking-[0.12em]">{t.closed.portalSub}</span>
       </motion.a>
 
-      {/* In front of the book and the gate: low, on the near edge of the desk. */}
-      <Candles className="absolute bottom-[1.5dvh] left-[3vw] h-[11dvh] w-[min(30vw,9rem)] landscape:left-auto landscape:right-[4vw] landscape:h-[18dvh] landscape:w-[min(22vw,14rem)]" />
     </div>
   );
 }
