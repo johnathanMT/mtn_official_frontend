@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Playfair_Display, Inter, Cormorant_Garamond, Cinzel } from "next/font/google";
 import LanternCursor from "@/components/mystic/LanternCursor";
+import { LANG_SCRIPT } from "@/i18n/script";
 import { MEDIA, SITE_URL, toAbsoluteUrl } from "@/config/mediaControl";
 import "./globals.css";
 
@@ -183,6 +184,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             once the book has been opened this session, it is hidden by CSS
             and never flashes. See BookIntro.tsx. */}
         <script dangerouslySetInnerHTML={{ __html: BOOK_SEEN_SCRIPT }} />
+        {/* The reader's language (src/i18n/language.tsx), before paint. */}
+        <script dangerouslySetInnerHTML={{ __html: LANG_SCRIPT }} />
         {/* Without JavaScript the book can never open — so do not show it. */}
         <noscript>
           <style>{`.book-intro{display:none!important}`}</style>

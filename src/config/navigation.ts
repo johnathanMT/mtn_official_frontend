@@ -35,7 +35,7 @@ export const BRAND = {
 
 export const NAV_LINKS: NavLink[] = [
   {
-    label: "About me",
+    label: "About the Author",
     href: "/about",
     chapter: "about",
     blurb:

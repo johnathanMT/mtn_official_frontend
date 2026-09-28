@@ -9,44 +9,33 @@
  *  where it sits (left, right, turning) and PageFrame draws its border, head
  *  and folio. A page only describes what is printed on it.
  *
+ *  EVERY WORD comes from the dictionary on ctx.t (src/i18n/en.ts, my.ts), so
+ *  the whole book changes language at once. Images and links come from
+ *  src/config/bookContent.ts and mediaControl.ts.
+ *
  *  EVERY PAGE MUST FIT. Pages never scroll. Sizes are in container units
  *  (cqmin etc.) against the page, and anything that can grow — a photograph
  *  — is a `min-h-0 flex-1` box that shrinks first, so type never gets pushed
- *  off the edge. When a block of copy is too long for one page it is split
- *  across two (the Burmese translations get their own facing page).
- *
- *  To add a page: add an entry to PAGES in the right place. Chapter starts,
- *  the contents page and the folios all renumber themselves.
+ *  off the edge.
  * ============================================================================
  */
 
 import dynamic from "next/dynamic";
 import Image from "next/image";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { motion, useReducedMotion } from "motion/react";
 
-import Rune, { type RuneName } from "@/components/mystic/Rune";
+import Rune from "@/components/mystic/Rune";
 import { useAutoplayReel } from "@/hooks/useAutoplayReel";
 import {
-  COLLAGE_PAGES,
-  COLOPHON,
-  CORRESPONDENCE,
-  FORTUNE_TITLE,
-  FRONTISPIECE,
-  HOZUGAWA,
-  IKOMA,
-  MANIFESTO,
-  NEPAL,
-  PHILOSOPHY,
-  PILLARS_PAGE,
-  PROVERBS_PAGE,
-  RAPIDS,
+  CHAPTER_RUNES,
+  COPYRIGHT_YEAR,
+  PHILOSOPHY_IMAGE,
+  PROVERBS,
+  REELS,
   SACRED_VERSE,
-  TAROT,
-  TECH_PAGE,
-  TITLE_PAGE,
   VEDIN,
 } from "@/config/bookContent";
-import { ARTIFACTS, FOLIOS, INSCRIPTION } from "@/config/journal";
 import {
   MEDIA,
   cloudinaryVideoPoster,
@@ -55,18 +44,19 @@ import {
   type ImageAsset,
 } from "@/config/mediaControl";
 import {
-  BRAND,
   CONTACT_EMAIL,
   DEVELOPER_PORTAL,
   EMAIL_RUNE,
+  INSTAGRAM,
   NAV_LINKS,
   SOCIAL_LINKS,
   type ChapterId,
 } from "@/config/navigation";
 import { BURMESE_FONT, BURMESE_FONT_WEIGHT } from "@/config/proverbs";
+import type { Dictionary, Lang } from "@/i18n/types";
 
-/* The 3D statues are the frontispiece. Client-only, and only fetched when
-   that page is actually mounted (Book mounts a few pages around the reader). */
+/* The 3D statues are the frontispiece. Client-only, and only mounted while
+   that page is on screen or one turn away. */
 const HeroJizo3D = dynamic(() => import("@/components/hero/HeroJizo3D"), {
   ssr: false,
   loading: () => <div className="bg-secondary absolute inset-0" />,
@@ -85,12 +75,14 @@ export interface PageCtx {
   pageOf: (target: BookTarget) => number;
   /** On screen or one turn away. Gate anything heavy (WebGL) on this. */
   active: boolean;
+  t: Dictionary;
+  lang: Lang;
 }
 
 export interface PageDef {
   key: string;
-  /** Running head. Omit on title pages. */
-  head?: string;
+  /** Running head — a dictionary lookup. Omit on title pages. */
+  head?: (t: Dictionary) => string;
   /** Marks the first page of a chapter (or other jump target). */
   anchor?: BookTarget;
   bleed?: boolean;
@@ -98,7 +90,8 @@ export interface PageDef {
 }
 
 /* ---------------------------------------------------------------------------
- * TYPE SCALE — shared so every page reads as one book
+ * TYPE SCALE — shared so every page reads as one book. Under :lang(my)
+ * globals.css drops the tracking, capitals and italics these carry.
  * ------------------------------------------------------------------------ */
 
 const EYEBROW =
@@ -107,14 +100,71 @@ const HEADING =
   "font-epic text-parchment text-[clamp(1.1rem,5cqmin,2.2rem)] leading-[1.12] tracking-[0.02em]";
 const BODY =
   "font-script text-parchment/85 text-[clamp(0.92rem,3cqmin,1.28rem)] leading-[1.5] italic";
-const MYANMAR =
-  "font-myanmar text-parchment/80 text-[clamp(0.78rem,2.45cqmin,1rem)] leading-[1.95]";
 const PLATE =
-  "relative min-h-0 flex-1 overflow-hidden rounded-[1.2cqmin] ring-1 ring-ember/30 shadow-[0_0_4cqmin_rgb(0_0_0/0.6)]";
+  "relative min-h-0 flex-1 overflow-hidden rounded-[1.2cqmin] ring-1 ring-ember/30";
 
 /** Page-sized photos. Pages are at most ~45vw wide on desktop, 100vw alone. */
 const PAGE_SIZES = "(min-width: 900px) 45vw, 100vw";
 const HALF_SIZES = "(min-width: 900px) 22vw, 50vw";
+
+/* ---------------------------------------------------------------------------
+ * POP-OUT — every photograph lifts off the parchment
+ *
+ * Hover (mouse) or click/tap lifts the plate: it rises, grows a touch and
+ * tilts, and a deep drop shadow opens beneath it. The shadow is a separate
+ * layer whose OPACITY animates — animating box-shadow itself would repaint
+ * the photograph on every frame. A tap pins it up; a second tap sets it down.
+ * data-no-turn keeps the tap from also turning the page.
+ * ------------------------------------------------------------------------ */
+
+function Pop({
+  children,
+  className = "",
+  tilt = -0.8,
+  label,
+}: {
+  children: ReactNode;
+  className?: string;
+  tilt?: number;
+  label: string;
+}) {
+  const reduce = useReducedMotion() ?? false;
+  const [pinned, setPinned] = useState(false);
+  const lifted = { scale: 1.05, y: "-2.5%", rotate: tilt, zIndex: 30 };
+  const flat = { scale: 1, y: "0%", rotate: 0, zIndex: 1 };
+
+  return (
+    <motion.div
+      data-no-turn
+      role="button"
+      tabIndex={0}
+      aria-pressed={pinned}
+      aria-label={label}
+      className={`relative cursor-zoom-in ${className}`}
+      initial={false}
+      animate={pinned && !reduce ? lifted : flat}
+      whileHover={reduce ? undefined : lifted}
+      transition={{ type: "spring", stiffness: 260, damping: 22 }}
+      onClick={() => setPinned((p) => !p)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          e.stopPropagation();
+          setPinned((p) => !p);
+        }
+      }}
+    >
+      <motion.span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 rounded-[1.2cqmin] shadow-[0_3cqmin_6cqmin_rgb(0_0_0/0.75),0_0_0_1px_rgb(240_201_106/0.35)]"
+        initial={false}
+        animate={{ opacity: pinned ? 1 : 0 }}
+        whileHover={{ opacity: 1 }}
+      />
+      {children}
+    </motion.div>
+  );
+}
 
 /* ---------------------------------------------------------------------------
  * SMALL PARTS
@@ -133,30 +183,36 @@ function Photo({
   asset,
   sizes = PAGE_SIZES,
   crop,
-  className = PLATE,
+  className = "",
+  frame = PLATE,
+  contain = false,
 }: {
   asset: ImageAsset;
   sizes?: string;
   crop?: string;
   className?: string;
+  frame?: string;
+  contain?: boolean;
 }) {
   return (
-    <div className={className}>
-      <Image
-        {...imageProps(asset, {
-          fill: true,
-          ...(crop ? { transformations: [crop] } : {}),
-        })}
-        alt={asset.alt}
-        sizes={sizes}
-        className="object-cover"
-      />
-    </div>
+    <Pop label={asset.alt || "Photograph"} className={`flex min-h-0 flex-1 flex-col ${className}`}>
+      <div className={`${frame} h-full w-full`}>
+        <Image
+          {...imageProps(asset, {
+            fill: true,
+            ...(crop !== undefined ? { transformations: crop ? [crop] : [] } : {}),
+          })}
+          alt={asset.alt}
+          sizes={sizes}
+          className={contain ? "object-contain" : "object-cover"}
+        />
+      </div>
+    </Pop>
   );
 }
 
 /** A looping muted reel that plays only while its page is on screen. */
-function Reel({ publicId, label }: { publicId: string; label: string }) {
+function Reel({ publicId, label, playLabel }: { publicId: string; label: string; playLabel: string }) {
   const { videoRef, needsTap, play } = useAutoplayReel(true);
   return (
     <div className={`${PLATE} bg-secondary-950`}>
@@ -177,7 +233,7 @@ function Reel({ publicId, label }: { publicId: string; label: string }) {
         <button
           type="button"
           onClick={play}
-          aria-label="Play video"
+          aria-label={playLabel}
           className="absolute inset-0 grid place-items-center"
         >
           <span className="bg-void/70 text-ember ring-ember/50 grid h-[12cqmin] w-[12cqmin] place-items-center rounded-full ring-1">
@@ -189,66 +245,76 @@ function Reel({ publicId, label }: { publicId: string; label: string }) {
   );
 }
 
-/** The opener of every chapter: numeral, rune, title, blurb, a window of light. */
+/** The opener of every chapter: numeral, rune, title, relic, a window of light. */
 function ChapterTitle({
-  numeral,
-  title,
-  blurb,
-  rune,
-  relic,
+  id,
+  t,
   cover,
-  extra,
+  children,
 }: {
-  numeral: string;
-  title: string;
-  blurb: string;
-  rune: RuneName;
-  relic?: string;
+  id: ChapterId;
+  t: Dictionary;
   cover: ImageAsset;
-  extra?: ReactNode;
+  children?: ReactNode;
 }) {
+  const c = t.chapters[id];
   return (
     <div className="flex h-full flex-col items-center text-center">
-      <p className={EYEBROW}>Chapter {numeral}</p>
+      <p className={EYEBROW}>
+        {t.ui.chapter} {c.numeral}
+      </p>
       <Rune
-        name={rune}
+        name={CHAPTER_RUNES[id]}
         className="text-ember-glow rune-glow mt-[2.4cqmin] h-[9cqmin] w-[5.4cqmin]"
         strokeWidth={1.4}
       />
-      <h2 className="font-epic text-parchment mt-[1.6cqmin] text-[clamp(1.6rem,8cqmin,3.4rem)] leading-none tracking-[0.06em]">
-        {title}
+      <h2 className="font-epic text-parchment mt-[1.6cqmin] text-[clamp(1.5rem,7.4cqmin,3.2rem)] leading-none tracking-[0.06em]">
+        {c.label}
       </h2>
-      {relic ? <p className={`${EYEBROW} text-ember/70 mt-[1.6cqmin]`}>{relic}</p> : null}
+      <p className={`${EYEBROW} text-ember/70 mt-[1.6cqmin]`}>{c.relic}</p>
       {/* Arched window: the chapter's light. */}
-      <div className="border-ember/40 relative mt-[3.4cqmin] min-h-0 w-[70%] flex-1 overflow-hidden rounded-t-full border p-[0.8cqmin]">
-        <div className="relative h-full w-full overflow-hidden rounded-t-full">
-          <Image
-            {...imageProps(cover, { fill: true })}
-            alt={cover.alt}
-            sizes={HALF_SIZES}
-            className="object-cover"
-          />
-          <div className="from-void/60 absolute inset-0 bg-linear-to-t to-transparent" />
+      <Pop label={cover.alt || c.label} tilt={0} className="mt-[3.4cqmin] flex min-h-0 w-[70%] flex-1">
+        <div className="border-ember/40 relative h-full w-full overflow-hidden rounded-t-full border p-[0.8cqmin]">
+          <div className="relative h-full w-full overflow-hidden rounded-t-full">
+            <Image
+              {...imageProps(cover, { fill: true })}
+              alt={cover.alt}
+              sizes={HALF_SIZES}
+              className="object-cover"
+            />
+            <div className="from-void/60 absolute inset-0 bg-linear-to-t to-transparent" />
+          </div>
         </div>
-      </div>
-      <p className={`${BODY} mt-[3cqmin] max-w-[85%]`}>{blurb}</p>
-      {extra}
+      </Pop>
+      {children}
+      <p className={`${BODY} mt-[3cqmin] max-w-[85%]`}>{c.blurb}</p>
     </div>
   );
 }
 
-const chapter = (id: ChapterId) => NAV_LINKS.find((l) => l.href === `/${id}`)!;
+function ExternalMark({ t }: { t: Dictionary }) {
+  return (
+    <>
+      {" ↗"}
+      <span className="sr-only"> {t.ui.opensNewTab}</span>
+    </>
+  );
+}
 
-/* Chapter covers. Stills pulled from the reels where the chapter's own cover
-   in mediaControl is still a local placeholder. */
+/* Chapter-opener stills pulled from reels. */
 const ADVENTURE_COVER: ImageAsset = {
-  src: cloudinaryVideoPoster("v1787505505/far_Mt.fuji_yl2jj2", 960),
+  src: cloudinaryVideoPoster(REELS.fuji, 960),
   alt: "Mount Fuji in the far distance",
 };
 const FORTUNE_COVER: ImageAsset = {
-  src: cloudinaryVideoPoster("v1787477082/mask_oni_horseriding_edouud", 960),
+  src: cloudinaryVideoPoster(REELS.oniRider, 960),
   alt: "A masked oni rider on horseback",
 };
+
+/** "@johnathan_mt9" from the profile URL — shown on the Instagram cards. */
+const INSTAGRAM_HANDLE = INSTAGRAM
+  ? `@${new URL(INSTAGRAM.href).pathname.replace(/\//g, "")}`
+  : "";
 
 /* ---------------------------------------------------------------------------
  * THE BOOK
@@ -259,9 +325,9 @@ export const PAGES: readonly PageDef[] = [
   {
     key: "title",
     anchor: "cover",
-    render: () => (
+    render: ({ t }) => (
       <div className="flex h-full flex-col items-center justify-center text-center">
-        <p className={EYEBROW}>Liber Primus</p>
+        <p className={EYEBROW}>{t.title.eyebrow}</p>
         <svg viewBox="0 0 120 120" aria-hidden="true" className="text-ember rune-glow mt-[5cqmin] w-[30cqmin]">
           <g fill="none" stroke="currentColor" strokeWidth="1">
             <circle cx="60" cy="60" r="56" />
@@ -273,24 +339,22 @@ export const PAGES: readonly PageDef[] = [
             <circle cx="60" cy="60" r="3.5" fill="currentColor" />
           </g>
         </svg>
-        <h1 className="font-epic text-parchment mt-[6cqmin] text-[clamp(1.4rem,6.6cqmin,2.9rem)] leading-[1.1] tracking-[0.08em]">
-          {TITLE_PAGE.heading}
+        <h1 className="font-epic text-parchment mt-[6cqmin] text-[clamp(1.4rem,6.6cqmin,2.9rem)] leading-[1.2] tracking-[0.08em]">
+          {t.intro.titleLines[0]}
         </h1>
         <p className="font-script text-ember-glow text-glow-ember mt-[1.4cqmin] text-[clamp(1.3rem,6cqmin,2.5rem)] italic">
-          {TITLE_PAGE.sub}
+          {t.intro.titleLines[1]}
         </p>
         <Rule />
-        <p className={`${BODY} max-w-[80%]`}>{TITLE_PAGE.line}</p>
-        <p className={`${EYEBROW} text-ember/60 mt-auto`}>
-          Turn the page · swipe · scroll
-        </p>
+        <p className={`${BODY} max-w-[80%]`}>{t.title.line}</p>
+        <p className={`${EYEBROW} text-ember/60 mt-auto`}>{t.title.turnHint}</p>
       </div>
     ),
   },
   {
     key: "frontispiece",
-    head: "Frontispiece",
-    render: ({ active }) => (
+    head: (t) => t.frontispiece.head,
+    render: ({ active, t }) => (
       <div className="flex h-full flex-col">
         <div className={`${PLATE} bg-secondary rounded-t-[40cqmin]`}>
           {/* The contain-fit in HeroJizo3D sizes the statues to this window.
@@ -299,10 +363,10 @@ export const PAGES: readonly PageDef[] = [
           {active ? <HeroJizo3D /> : null}
         </div>
         <div className="mt-[3.4cqmin] text-center">
-          <p className={EYEBROW}>{FRONTISPIECE.kicker}</p>
-          <p className="font-display text-parchment mt-[1.4cqmin] text-[clamp(1.5rem,7cqmin,3rem)] leading-[0.95] tracking-[-0.02em]">
-            {FRONTISPIECE.name[0]}{" "}
-            <span className="text-ember-glow italic">{FRONTISPIECE.name[1]}</span>
+          <p className={EYEBROW}>{t.frontispiece.kicker}</p>
+          <p className="font-display text-parchment mt-[1.4cqmin] text-[clamp(1.5rem,7cqmin,3rem)] leading-[1.05] tracking-[-0.02em]">
+            {t.frontispiece.name[0]}{" "}
+            <span className="text-ember-glow italic">{t.frontispiece.name[1]}</span>
           </p>
         </div>
       </div>
@@ -310,17 +374,16 @@ export const PAGES: readonly PageDef[] = [
   },
   {
     key: "contents",
-    head: "Contents",
+    head: (t) => t.ui.contents,
     anchor: "contents",
-    render: ({ goTo, pageOf }) => (
-      <nav aria-label="Chapters" className="flex h-full flex-col">
-        <p className={`${EYEBROW} text-center`}>Index Capitulorum</p>
-        <h2 className={`${HEADING} mt-[1.6cqmin] text-center`}>Contents</h2>
+    render: ({ goTo, pageOf, t }) => (
+      <nav aria-label={t.ui.contents} className="flex h-full flex-col">
+        <p className={`${EYEBROW} text-center`}>{t.contents.eyebrow}</p>
+        <h2 className={`${HEADING} mt-[1.6cqmin] text-center`}>{t.ui.contents}</h2>
         <Rule />
         <ol className="mt-[2cqmin] flex flex-1 flex-col justify-center gap-[3.2cqmin]">
-          {NAV_LINKS.map((link, i) => {
+          {NAV_LINKS.map((link) => {
             const id = link.chapter;
-            const rune = id === "about" ? "isa" : ARTIFACTS[id].rune;
             return (
               <li key={id}>
                 <button
@@ -329,22 +392,17 @@ export const PAGES: readonly PageDef[] = [
                   className="group flex w-full items-baseline gap-[2.4cqmin] text-left"
                 >
                   <Rune
-                    name={rune}
+                    name={CHAPTER_RUNES[id]}
                     className="text-ember group-hover:text-ember-glow h-[4.6cqmin] w-[2.8cqmin] shrink-0 self-center transition-colors"
                   />
                   <span className="font-epic text-ember/70 text-[clamp(0.6rem,2.1cqmin,0.82rem)] tracking-[0.2em]">
-                    {["I", "II", "III", "IV", "V"][i]}
+                    {t.chapters[id].numeral}
                   </span>
                   <span className="font-script text-parchment group-hover:text-ember-glow text-[clamp(1.05rem,4.2cqmin,1.7rem)] italic transition-colors">
-                    {link.label}
+                    {t.chapters[id].label}
                   </span>
-                  <span
-                    aria-hidden="true"
-                    className="border-ember/30 mb-[0.8cqmin] flex-1 border-b border-dotted"
-                  />
-                  <span className="font-epic text-ember text-[clamp(0.62rem,2.2cqmin,0.85rem)]">
-                    {pageOf(id)}
-                  </span>
+                  <span aria-hidden="true" className="border-ember/30 mb-[0.8cqmin] flex-1 border-b border-dotted" />
+                  <span className="font-epic text-ember text-[clamp(0.62rem,2.2cqmin,0.85rem)]">{pageOf(id)}</span>
                 </button>
               </li>
             );
@@ -357,12 +415,10 @@ export const PAGES: readonly PageDef[] = [
             >
               <Rune name={EMAIL_RUNE.rune} className="text-ember h-[4.6cqmin] w-[2.8cqmin] shrink-0 self-center" />
               <span className="font-script text-parchment/80 group-hover:text-ember-glow text-[clamp(0.95rem,3.6cqmin,1.45rem)] italic transition-colors">
-                Correspondence & Index
+                {t.contents.correspondence}
               </span>
               <span aria-hidden="true" className="border-ember/30 mb-[0.8cqmin] flex-1 border-b border-dotted" />
-              <span className="font-epic text-ember text-[clamp(0.62rem,2.2cqmin,0.85rem)]">
-                {pageOf("contact")}
-              </span>
+              <span className="font-epic text-ember text-[clamp(0.62rem,2.2cqmin,0.85rem)]">{pageOf("contact")}</span>
             </button>
           </li>
         </ol>
@@ -371,27 +427,24 @@ export const PAGES: readonly PageDef[] = [
   },
   {
     key: "manifesto",
-    head: "The Author",
-    render: () => (
-      <div className="flex h-full flex-col items-center text-center">
-        <div className="clip-hexagon bg-ember/70 relative mx-auto aspect-square min-h-0 w-[52%] shrink p-[0.5cqmin]">
-          <div className="clip-hexagon relative h-full w-full overflow-hidden">
-            <Image
-              {...imageProps(MEDIA.landing.portrait, { fill: true, transformations: ["c_fill,g_auto,ar_1:1"] })}
-              alt={MEDIA.landing.portrait.alt}
-              sizes={HALF_SIZES}
-              className="object-cover"
-            />
-          </div>
-        </div>
-        <p className={`${EYEBROW} mt-[4cqmin]`}>Manifesto</p>
-        <p className="font-display text-ember-glow text-glow-ember mt-[1.6cqmin] text-[clamp(1.05rem,4.6cqmin,2rem)] leading-tight">
-          {MANIFESTO.lineA}
+    head: (t) => t.manifesto.head,
+    render: ({ t }) => (
+      <div className="flex h-full flex-col items-center justify-center text-center">
+        <svg viewBox="0 0 100 100" aria-hidden="true" className="text-ember rune-glow w-[22cqmin]">
+          <g fill="none" stroke="currentColor" strokeWidth="1.2">
+            <polygon points="50,2 98,26 98,74 50,98 2,74 2,26" />
+            <polygon points="50,14 86,32 86,68 50,86 14,68 14,32" opacity="0.5" />
+            <path d="M50 30 V70 M34 42 L66 58 M66 42 L34 58" />
+          </g>
+        </svg>
+        <p className={`${EYEBROW} mt-[5cqmin]`}>{t.manifesto.eyebrow}</p>
+        <p className="font-display text-ember-glow text-glow-ember mt-[2cqmin] text-[clamp(1.2rem,5.6cqmin,2.4rem)] leading-tight">
+          {t.manifesto.lineA}
         </p>
-        <p className={`${BODY} mt-[1cqmin]`}>{MANIFESTO.lineB}</p>
+        <p className={`${BODY} mt-[1.6cqmin] text-[clamp(1rem,3.6cqmin,1.5rem)]`}>{t.manifesto.lineB}</p>
         <Rule />
-        <ul className="grid w-full grid-cols-2 gap-x-[3cqmin] gap-y-[2.4cqmin] text-left">
-          {MANIFESTO.practices.map((p, i) => (
+        <ul className="grid w-full grid-cols-2 gap-x-[3cqmin] gap-y-[2.8cqmin] text-left">
+          {t.manifesto.practices.map((p, i) => (
             <li key={p} className="flex gap-[1.6cqmin]">
               <span className="font-epic text-ember text-[clamp(0.55rem,1.9cqmin,0.72rem)]">0{i + 1}</span>
               <span className="font-sans text-parchment/80 text-[clamp(0.55rem,1.9cqmin,0.74rem)] leading-snug tracking-[0.14em] uppercase">
@@ -404,60 +457,82 @@ export const PAGES: readonly PageDef[] = [
     ),
   },
 
-  /* ============================ I · ABOUT ME ============================ */
+  /* ======================== I · ABOUT THE AUTHOR ======================== */
   {
     key: "about-title",
     anchor: "about",
-    render: () => (
-      <ChapterTitle
-        numeral="I"
-        title="About Me"
-        blurb={chapter("about").blurb}
-        rune="isa"
-        relic="The Journal"
-        cover={MEDIA.chapters.about}
-      />
+    render: ({ t }) => (
+      <div className="flex h-full flex-col items-center text-center">
+        <p className={EYEBROW}>
+          {t.ui.chapter} {t.chapters.about.numeral}
+        </p>
+        <h2 className="font-epic text-parchment mt-[1.4cqmin] text-[clamp(1.2rem,5.4cqmin,2.4rem)] leading-[1.15] tracking-[0.05em]">
+          {t.chapters.about.label}
+        </h2>
+        {/* The author's portrait — the largest thing on the page. */}
+        <Pop label={MEDIA.landing.portrait.alt} tilt={0} className="mt-[3cqmin] flex min-h-0 w-[78%] flex-1">
+          <div className="border-ember/50 relative h-full w-full overflow-hidden rounded-t-full border p-[0.8cqmin] shadow-[0_0_5cqmin_rgb(240_201_106/0.15)]">
+            <div className="relative h-full w-full overflow-hidden rounded-t-full">
+              <Image
+                {...imageProps(MEDIA.landing.portrait, {
+                  fill: true,
+                  priority: false,
+                  transformations: ["c_fill,g_auto,ar_3:4"],
+                })}
+                alt={MEDIA.landing.portrait.alt}
+                sizes={HALF_SIZES}
+                className="object-cover"
+              />
+            </div>
+          </div>
+        </Pop>
+        <p className="font-display text-ember-glow text-glow-ember mt-[3cqmin] text-[clamp(1.4rem,6.4cqmin,2.8rem)] leading-[1.1]">
+          {t.about.name}
+        </p>
+        <p className={`${EYEBROW} mt-[1.4cqmin]`}>{t.about.role}</p>
+        <p className={`${BODY} mt-[2cqmin] max-w-[88%] text-[clamp(0.85rem,2.7cqmin,1.15rem)]`}>
+          {t.chapters.about.blurb}
+        </p>
+      </div>
     ),
   },
   {
     key: "about-inscription",
-    head: "About Me",
-    render: () => (
+    head: (t) => t.chapters.about.label,
+    render: ({ t }) => (
       <div className="flex h-full flex-col items-center justify-center text-center">
-        <p className={EYEBROW}>The Inscription</p>
+        <p className={EYEBROW}>{t.about.inscriptionEyebrow}</p>
         <Rule />
         <div className="space-y-[2cqmin]">
-          {INSCRIPTION.map((line) => (
+          {t.about.inscription.map((line) => (
             <p key={line} className="font-script text-parchment text-[clamp(1.05rem,4cqmin,1.7rem)] leading-snug italic">
               {line}
             </p>
           ))}
         </div>
         <Rule />
-        <p className={`${EYEBROW} text-ember/60`}>Found in the margin of the first folio</p>
+        <p className={`${EYEBROW} text-ember/60`}>{t.about.inscriptionNote}</p>
       </div>
     ),
   },
   {
     key: "about-folios",
-    head: "About Me",
-    render: () => (
+    head: (t) => t.chapters.about.label,
+    render: ({ t }) => (
       <div className="flex h-full flex-col">
-        <p className={`${EYEBROW} text-center`}>The Folios</p>
+        <p className={`${EYEBROW} text-center`}>{t.about.foliosEyebrow}</p>
         <Rule />
         <ol className="flex flex-1 flex-col justify-around">
-          {FOLIOS.map((f) => (
+          {t.about.folios.map((f) => (
             <li key={f.numeral} className="flex items-baseline gap-[2.4cqmin]">
               <span className="font-epic text-ember-glow text-glow-ember w-[7cqmin] shrink-0 text-right text-[clamp(0.8rem,3cqmin,1.2rem)]">
                 {f.numeral}
               </span>
               <div className="min-w-0">
-                <p className="font-epic text-parchment text-[clamp(0.8rem,3cqmin,1.2rem)] tracking-[0.04em]">
-                  {f.title}
-                </p>
+                <p className="font-epic text-parchment text-[clamp(0.8rem,3cqmin,1.2rem)] tracking-[0.04em]">{f.title}</p>
                 <p className="font-script text-parchment/60 text-[clamp(0.8rem,2.6cqmin,1.05rem)] italic">
                   {f.place} · {f.era}
-                  {f.body.length === 0 ? " — sealed" : ""}
+                  {f.body.length === 0 ? ` — ${t.about.sealed}` : ""}
                 </p>
                 {f.body[0] ? (
                   <p className="font-script text-parchment/80 mt-[0.6cqmin] line-clamp-3 text-[clamp(0.8rem,2.6cqmin,1.05rem)]">
@@ -476,97 +551,130 @@ export const PAGES: readonly PageDef[] = [
   {
     key: "adventure-title",
     anchor: "adventure",
-    render: () => (
-      <ChapterTitle
-        numeral="II"
-        title="Adventure"
-        blurb={chapter("adventure").blurb}
-        rune={ARTIFACTS.adventure.rune}
-        relic={ARTIFACTS.adventure.relic}
-        cover={ADVENTURE_COVER}
-      />
-    ),
+    render: ({ t }) => <ChapterTitle id="adventure" t={t} cover={ADVENTURE_COVER} />,
   },
   {
     key: "adventure-pillars",
-    head: "Adventure",
-    render: () => (
+    head: (t) => t.chapters.adventure.label,
+    render: ({ t }) => (
       <div className="flex h-full flex-col">
-        <p className={EYEBROW}>{PILLARS_PAGE.eyebrow}</p>
-        <h3 className={`${HEADING} mt-[1.4cqmin]`}>{PILLARS_PAGE.heading}</h3>
+        <p className={EYEBROW}>{t.adventure.pillarsEyebrow}</p>
+        <h3 className={`${HEADING} mt-[1.4cqmin]`}>{t.adventure.pillarsHeading}</h3>
         <ul className="mt-[3cqmin] grid min-h-0 flex-1 grid-cols-3 grid-rows-2 gap-[1.6cqmin]">
-          {MEDIA.pillars.map((p) => (
-            <li key={p.id} className="relative min-h-0 overflow-hidden rounded-[1cqmin] ring-1 ring-ember/25">
-              <Image
-                {...imageProps(p, { fill: true, transformations: ["c_fill,g_auto,ar_2:3"] })}
-                alt={p.alt}
-                sizes="(min-width: 900px) 15vw, 33vw"
-                className="object-cover"
-              />
-              <div className="from-void/90 absolute inset-0 bg-linear-to-t via-transparent to-transparent" />
-              <p className="font-script text-parchment absolute inset-x-0 bottom-[1.2cqmin] px-[1cqmin] text-center text-[clamp(0.7rem,2.4cqmin,1rem)] leading-tight italic">
-                {p.title}
-              </p>
-            </li>
-          ))}
+          {MEDIA.pillars.map((p, i) => {
+            const words = t.adventure.pillars[p.id as keyof Dictionary["adventure"]["pillars"]];
+            return (
+              <li key={p.id} className="flex min-h-0">
+                <Pop label={p.alt} tilt={i % 2 ? 1 : -1} className="flex min-h-0 flex-1">
+                  <div className="relative h-full w-full overflow-hidden rounded-[1cqmin] ring-1 ring-ember/25">
+                    <Image
+                      {...imageProps(p, { fill: true, transformations: ["c_fill,g_auto,ar_2:3"] })}
+                      alt={p.alt}
+                      sizes="(min-width: 900px) 15vw, 33vw"
+                      className="object-cover"
+                    />
+                    <div className="from-void/90 absolute inset-0 bg-linear-to-t via-transparent to-transparent" />
+                    <p className="font-script text-parchment absolute inset-x-0 bottom-[1.2cqmin] px-[1cqmin] text-center text-[clamp(0.7rem,2.4cqmin,1rem)] leading-tight italic">
+                      {words.title}
+                    </p>
+                  </div>
+                </Pop>
+              </li>
+            );
+          })}
         </ul>
       </div>
     ),
   },
   {
     key: "adventure-hozugawa",
-    head: "Adventure",
-    render: () => (
+    head: (t) => t.chapters.adventure.label,
+    render: ({ t }) => (
       <div className="flex h-full flex-col">
-        <p className={EYEBROW}>{HOZUGAWA.eyebrow}</p>
-        <h3 className={`${HEADING} mt-[1.4cqmin]`}>{HOZUGAWA.heading}</h3>
+        <p className={EYEBROW}>{t.adventure.hozugawa.eyebrow}</p>
+        <h3 className={`${HEADING} mt-[1.4cqmin]`}>{t.adventure.hozugawa.heading}</h3>
         <div className="mt-[3cqmin] flex min-h-0 flex-1 flex-col">
-          <Reel publicId={MEDIA.reelStory.video} label={MEDIA.reelStory.alt} />
+          <Reel publicId={MEDIA.reelStory.video} label={MEDIA.reelStory.alt} playLabel={t.ui.playVideo} />
         </div>
-        <blockquote className={`${BODY} mt-[3cqmin]`}>{HOZUGAWA.quote}</blockquote>
-        <p className={`${EYEBROW} text-ember/60 mt-[1.6cqmin]`}>— {HOZUGAWA.attribution}</p>
+        <blockquote className={`${BODY} mt-[3cqmin]`}>{t.adventure.hozugawa.quote}</blockquote>
+        <p className={`${EYEBROW} text-ember/60 mt-[1.6cqmin]`}>— {t.adventure.hozugawa.attribution}</p>
       </div>
     ),
   },
   {
     key: "adventure-rapids",
-    head: "Adventure",
-    render: () => (
+    head: (t) => t.chapters.adventure.label,
+    render: ({ t }) => (
       <div className="flex h-full flex-col">
         <div className="flex min-h-0 flex-1 flex-col">
-          <Reel publicId={MEDIA.splashReel.video} label={MEDIA.splashReel.alt} />
+          <Reel publicId={MEDIA.splashReel.video} label={MEDIA.splashReel.alt} playLabel={t.ui.playVideo} />
         </div>
-        <p className={`${EYEBROW} mt-[3.4cqmin]`}>{RAPIDS.eyebrow}</p>
+        <p className={`${EYEBROW} mt-[3.4cqmin]`}>{t.adventure.rapids.eyebrow}</p>
         <p className="font-display text-ember-glow mt-[1.6cqmin] text-[clamp(0.95rem,3.4cqmin,1.4rem)] leading-[1.5]">
-          {RAPIDS.lines.join(" ")}
+          {t.adventure.rapids.body}
         </p>
       </div>
     ),
   },
   {
-    key: "adventure-ikoma",
-    head: "Adventure",
-    render: () => (
+    /* The Instagram diary: two posts side by side, whole. No crop — each
+       sits in its card with object-contain, scaled down to fit. */
+    key: "adventure-instagram",
+    head: (t) => t.chapters.adventure.label,
+    render: ({ t }) => (
       <div className="flex h-full flex-col">
-        <div className="grid min-h-0 flex-1 grid-cols-2 gap-[2cqmin]">
-          <Photo asset={MEDIA.travel.ikoma} sizes={HALF_SIZES} crop="c_fill,g_auto,ar_4:5" className={`${PLATE} h-full`} />
-          <Photo asset={MEDIA.travel.osakaCollage} sizes={HALF_SIZES} crop="c_fill,g_auto,ar_4:5" className={`${PLATE} h-full`} />
+        <p className={EYEBROW}>{t.adventure.instagram.eyebrow}</p>
+        <h3 className={`${HEADING} mt-[1.2cqmin]`}>{t.adventure.instagram.heading}</h3>
+        <div className="mt-[2.6cqmin] grid min-h-0 flex-1 grid-cols-2 gap-[2.4cqmin]">
+          {[MEDIA.travel.ikoma, MEDIA.travel.osakaCollage].map((post, i) => (
+            <figure
+              key={post.src}
+              className="border-ember/25 flex min-h-0 flex-col overflow-hidden rounded-[1.2cqmin] border bg-black/25 p-[1.4cqmin]"
+            >
+              <figcaption className="flex items-center gap-[1.2cqmin] pb-[1.2cqmin]">
+                <span className="relative h-[4.4cqmin] w-[4.4cqmin] shrink-0 overflow-hidden rounded-full ring-1 ring-ember/60">
+                  <Image
+                    {...imageProps(MEDIA.landing.portrait, { fill: true, transformations: ["c_fill,g_face,ar_1:1"] })}
+                    alt=""
+                    sizes="48px"
+                    className="object-cover"
+                  />
+                </span>
+                <span className="text-parchment/80 min-w-0 truncate font-sans text-[clamp(0.5rem,1.7cqmin,0.7rem)] tracking-[0.04em]">
+                  {INSTAGRAM_HANDLE}
+                </span>
+              </figcaption>
+              <Photo asset={post} sizes={HALF_SIZES} crop="" contain frame="relative min-h-0 flex-1 overflow-hidden rounded-[0.8cqmin] bg-black/30" />
+              <p className="font-script text-parchment/75 pt-[1.2cqmin] text-[clamp(0.7rem,2.3cqmin,0.95rem)] leading-tight italic">
+                {t.adventure.instagram.captions[i]}
+              </p>
+            </figure>
+          ))}
         </div>
-        <p className={`${EYEBROW} mt-[3cqmin]`}>{IKOMA.eyebrow}</p>
-        <h3 className={`${HEADING} mt-[1.2cqmin]`}>{IKOMA.heading}</h3>
-        <p className={`${BODY} mt-[1.6cqmin]`}>{IKOMA.body}</p>
+        <p className={`${BODY} mt-[2.4cqmin] text-[clamp(0.85rem,2.7cqmin,1.15rem)]`}>{t.adventure.instagram.body}</p>
+        {INSTAGRAM ? (
+          <a
+            href={INSTAGRAM.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-epic text-ember-glow hover:text-parchment mt-[1.6cqmin] self-start text-[clamp(0.52rem,1.8cqmin,0.72rem)] tracking-[0.22em] uppercase transition-colors"
+          >
+            {t.adventure.instagram.follow}
+            <ExternalMark t={t} />
+          </a>
+        ) : null}
       </div>
     ),
   },
   {
     key: "adventure-nepal",
-    head: "Adventure",
-    render: () => (
+    head: (t) => t.chapters.adventure.label,
+    render: ({ t }) => (
       <div className="flex h-full flex-col">
-        <p className={EYEBROW}>{NEPAL.eyebrow}</p>
-        <h3 className={`${HEADING} mt-[1.2cqmin]`}>{NEPAL.heading}</h3>
-        <p className={`${BODY} mt-[1.6cqmin]`}>{NEPAL.body}</p>
-        <Photo asset={MEDIA.travel.nepaliScrapbook} className={`${PLATE} mt-[3cqmin] -rotate-1`} />
+        <p className={EYEBROW}>{t.adventure.nepal.eyebrow}</p>
+        <h3 className={`${HEADING} mt-[1.2cqmin]`}>{t.adventure.nepal.heading}</h3>
+        <p className={`${BODY} mt-[1.6cqmin]`}>{t.adventure.nepal.body}</p>
+        <Photo asset={MEDIA.travel.nepaliScrapbook} contain className="mt-[3cqmin]" />
       </div>
     ),
   },
@@ -575,16 +683,7 @@ export const PAGES: readonly PageDef[] = [
   {
     key: "art-title",
     anchor: "art",
-    render: () => (
-      <ChapterTitle
-        numeral="III"
-        title="Art"
-        blurb={chapter("art").blurb}
-        rune={ARTIFACTS.art.rune}
-        relic={ARTIFACTS.art.relic}
-        cover={MEDIA.collage.indra}
-      />
-    ),
+    render: ({ t }) => <ChapterTitle id="art" t={t} cover={MEDIA.collage.indra} />,
   },
   ...[
     [MEDIA.collage.torii, MEDIA.collage.still, MEDIA.collage.joso, MEDIA.collage.indra],
@@ -592,19 +691,14 @@ export const PAGES: readonly PageDef[] = [
   ].map(
     (plates, n): PageDef => ({
       key: `art-collage-${n}`,
-      head: "Art",
-      render: () => (
+      head: (t) => t.chapters.art.label,
+      render: ({ t }) => (
         <div className="flex h-full flex-col">
-          <p className={EYEBROW}>{COLLAGE_PAGES[n]!.eyebrow}</p>
-          <h3 className={`${HEADING} mt-[1.2cqmin]`}>{COLLAGE_PAGES[n]!.heading}</h3>
+          <p className={EYEBROW}>{t.art.collage[n]!.eyebrow}</p>
+          <h3 className={`${HEADING} mt-[1.2cqmin]`}>{t.art.collage[n]!.heading}</h3>
           <div className="mt-[3cqmin] grid min-h-0 flex-1 grid-cols-2 grid-rows-2 gap-[2cqmin]">
             {plates.map((p, i) => (
-              <Photo
-                key={p.src}
-                asset={p}
-                sizes={HALF_SIZES}
-                className={`${PLATE} h-full ${i % 3 === 0 ? "rotate-[0.6deg]" : "-rotate-[0.8deg]"}`}
-              />
+              <Photo key={p.src} asset={p} sizes={HALF_SIZES} className={i % 3 === 0 ? "rotate-[0.6deg]" : "-rotate-[0.8deg]"} />
             ))}
           </div>
         </div>
@@ -613,14 +707,15 @@ export const PAGES: readonly PageDef[] = [
   ),
   {
     key: "art-proverbs",
-    head: "Art",
-    render: () => (
-      <div lang="my" className="flex h-full flex-col items-center justify-center text-center">
-        <p lang="en" className={EYEBROW}>{PROVERBS_PAGE.eyebrow}</p>
+    head: (t) => t.chapters.art.label,
+    render: ({ t }) => (
+      <div className="flex h-full flex-col items-center justify-center text-center">
+        <p className={EYEBROW}>စကားပုံ · {t.art.proverbsEyebrow}</p>
         <Rule />
-        {PROVERBS_PAGE.centre.map((p) => (
+        {PROVERBS.centre.map((p) => (
           <p
             key={p}
+            lang="my"
             className="text-ember-glow text-glow-ember mt-[1.4cqmin] text-[clamp(1.1rem,5cqmin,2.1rem)] leading-[1.6]"
             style={{ fontFamily: BURMESE_FONT, fontWeight: BURMESE_FONT_WEIGHT }}
           >
@@ -628,8 +723,8 @@ export const PAGES: readonly PageDef[] = [
           </p>
         ))}
         <Rule />
-        <ul className="space-y-[1.4cqmin]">
-          {PROVERBS_PAGE.cast.map((p) => (
+        <ul lang="my" className="space-y-[1.4cqmin]">
+          {PROVERBS.cast.map((p) => (
             <li
               key={p}
               className="text-parchment/75 text-[clamp(0.8rem,2.8cqmin,1.1rem)] leading-[1.8]"
@@ -647,47 +742,39 @@ export const PAGES: readonly PageDef[] = [
   {
     key: "tech-title",
     anchor: "tech",
-    render: () => (
-      <ChapterTitle
-        numeral="IV"
-        title="Tech"
-        blurb={chapter("tech").blurb}
-        rune={ARTIFACTS.tech.rune}
-        relic={ARTIFACTS.tech.relic}
-        cover={MEDIA.pillars[5]}
-      />
-    ),
+    render: ({ t }) => <ChapterTitle id="tech" t={t} cover={MEDIA.pillars[5]} />,
   },
   {
     key: "tech-portal",
-    head: "Tech",
-    render: () => (
+    head: (t) => t.chapters.tech.label,
+    render: ({ t }) => (
       <div className="flex h-full flex-col items-center text-center">
-        <p className={EYEBROW}>{TECH_PAGE.eyebrow}</p>
-        <h3 className={`${HEADING} mt-[1.4cqmin]`}>{TECH_PAGE.heading}</h3>
-        <p className={`${BODY} mt-[2cqmin] max-w-[90%]`}>{TECH_PAGE.body}</p>
+        <p className={EYEBROW}>{t.tech.eyebrow}</p>
+        <h3 className={`${HEADING} mt-[1.4cqmin]`}>{t.tech.heading}</h3>
+        <p className={`${BODY} mt-[2cqmin] max-w-[90%]`}>{t.tech.body}</p>
         <a
           href={DEVELOPER_PORTAL.href}
           target="_blank"
           rel="noopener noreferrer"
           className="group mt-[3cqmin] flex min-h-0 w-[58%] flex-1 flex-col items-center"
         >
-          <div className="from-electric-glow via-electric to-electric-deep shadow-electric relative min-h-0 w-full flex-1 overflow-hidden rounded-t-[30cqmin] rounded-b-[8cqmin] bg-linear-to-b p-[0.6cqmin]">
+          <div className="from-electric-glow via-electric to-electric-deep shadow-electric relative min-h-0 w-full flex-1 overflow-hidden rounded-t-[30cqmin] rounded-b-[8cqmin] bg-linear-to-b p-[0.6cqmin] transition-transform duration-500 group-hover:-translate-y-[1.5%] group-hover:scale-[1.03]">
             <div className="relative h-full w-full overflow-hidden rounded-t-[30cqmin] rounded-b-[7.4cqmin]">
               <Image
                 {...imageProps(MEDIA.portal, { fill: true })}
                 alt={MEDIA.portal.alt}
                 sizes={HALF_SIZES}
-                className="object-cover transition-transform duration-700 group-hover:scale-105"
+                className="object-cover"
               />
             </div>
           </div>
           <span className="font-epic text-electric-glow mt-[2.4cqmin] text-[clamp(0.55rem,1.9cqmin,0.74rem)] tracking-[0.26em] uppercase">
-            {TECH_PAGE.cta} ↗<span className="sr-only"> (opens in a new tab)</span>
+            {t.tech.cta}
+            <ExternalMark t={t} />
           </span>
         </a>
         <ul className="mt-[3cqmin] flex flex-wrap justify-center gap-x-[3cqmin] gap-y-[1cqmin]">
-          {MANIFESTO.practices.map((p) => (
+          {t.manifesto.practices.map((p) => (
             <li key={p} className="font-sans text-parchment/60 text-[clamp(0.5rem,1.7cqmin,0.66rem)] tracking-[0.16em] uppercase">
               {p}
             </li>
@@ -701,136 +788,73 @@ export const PAGES: readonly PageDef[] = [
   {
     key: "fortune-title",
     anchor: "fortune",
-    render: () => (
-      <ChapterTitle
-        numeral="V"
-        title="Fortune"
-        blurb={chapter("fortune").blurb}
-        rune={ARTIFACTS.fortune.rune}
-        relic={ARTIFACTS.fortune.relic}
-        cover={FORTUNE_COVER}
-        extra={
-          <p lang="my" className={`${MYANMAR} mt-[1cqmin]`}>
-            {FORTUNE_TITLE.my} · {FORTUNE_TITLE.blurbMy}
-          </p>
-        }
-      />
-    ),
+    render: ({ t }) => <ChapterTitle id="fortune" t={t} cover={FORTUNE_COVER} />,
   },
   {
     key: "fortune-philosophy",
-    head: "Fortune",
-    render: () => (
+    head: (t) => t.chapters.fortune.label,
+    render: ({ t }) => (
       <div className="flex h-full flex-col">
-        <Photo asset={PHILOSOPHY.image} />
-        <p className={`${EYEBROW} mt-[3cqmin]`}>{PHILOSOPHY.label.en}</p>
-        <h3 className={`${HEADING} mt-[1.2cqmin]`}>{PHILOSOPHY.heading.en}</h3>
-        <p className={`${BODY} mt-[1.6cqmin]`}>{PHILOSOPHY.body.en}</p>
-      </div>
-    ),
-  },
-  {
-    key: "fortune-philosophy-my",
-    head: "ကံကြမ္မာ",
-    render: () => (
-      <div lang="my" className="flex h-full flex-col justify-center">
-        <p className={`${MYANMAR} text-ember`}>{PHILOSOPHY.label.my}</p>
-        <h3 className="font-myanmar text-parchment mt-[1.6cqmin] text-[clamp(1rem,4cqmin,1.6rem)] leading-[1.7]">
-          {PHILOSOPHY.heading.my}
-        </h3>
-        <Rule />
-        <p className={MYANMAR}>{PHILOSOPHY.body.my}</p>
+        <Photo asset={PHILOSOPHY_IMAGE} />
+        <p className={`${EYEBROW} mt-[3cqmin]`}>{t.fortune.philosophy.label}</p>
+        <h3 className={`${HEADING} mt-[1.2cqmin]`}>{t.fortune.philosophy.heading}</h3>
+        <p className={`${BODY} mt-[1.6cqmin]`}>{t.fortune.philosophy.body}</p>
       </div>
     ),
   },
   {
     key: "fortune-tarot",
-    head: "Fortune",
-    render: () => (
+    head: (t) => t.chapters.fortune.label,
+    render: ({ t }) => (
       <div className="flex h-full flex-col">
-        <p className={EYEBROW}>{TAROT.eyebrow}</p>
-        <h3 className={`${HEADING} mt-[1.2cqmin]`}>{TAROT.heading}</h3>
-        <p className={`${BODY} mt-[1.6cqmin]`}>{TAROT.body}</p>
+        <p className={EYEBROW}>{t.fortune.tarot.eyebrow}</p>
+        <h3 className={`${HEADING} mt-[1.2cqmin]`}>{t.fortune.tarot.heading}</h3>
+        <p className={`${BODY} mt-[1.6cqmin]`}>{t.fortune.tarot.body}</p>
         <div className="mt-[3cqmin] grid min-h-0 flex-1 grid-cols-2 gap-[2cqmin]">
-          <Photo asset={MEDIA.tarot.runic} sizes={HALF_SIZES} className={`${PLATE} h-full`} />
-          <Photo asset={MEDIA.tarot.desk} sizes={HALF_SIZES} className={`${PLATE} h-full`} />
+          <Photo asset={MEDIA.tarot.runic} sizes={HALF_SIZES} />
+          <Photo asset={MEDIA.tarot.desk} sizes={HALF_SIZES} />
         </div>
       </div>
     ),
   },
   {
     key: "fortune-vedin",
-    head: "Fortune · Vedin",
-    render: () => (
+    head: (t) => `${t.chapters.fortune.label} · Vedin`,
+    render: ({ t }) => (
       <div className="flex h-full flex-col">
-        <p className={EYEBROW}>{VEDIN.label.en}</p>
-        <h3 className={`${HEADING} mt-[1.2cqmin]`}>{VEDIN.heading.en}</h3>
-        <a
-          href={VEDIN.href}
-          target="_blank"
-          rel="noopener noreferrer"
-          className={`${PLATE} mt-[2.4cqmin] block`}
-          aria-label={`${VEDIN.showcase.alt} — open Vedin (new tab)`}
-        >
-          <Image
-            src={VEDIN.showcase.src}
-            alt={VEDIN.showcase.alt}
-            fill
-            sizes={PAGE_SIZES}
-            className="object-cover object-top"
-          />
-        </a>
-        <p className={`${BODY} mt-[2.4cqmin]`}>{VEDIN.body.en}</p>
+        <p className={EYEBROW}>{t.fortune.vedin.label}</p>
+        <h3 className={`${HEADING} mt-[1.2cqmin]`}>{t.fortune.vedin.heading}</h3>
+        <Photo asset={VEDIN.showcase} crop="" className="mt-[2.4cqmin]" />
+        <p className={`${BODY} mt-[2.4cqmin]`}>{t.fortune.vedin.body}</p>
         <a
           href={VEDIN.href}
           target="_blank"
           rel="noopener noreferrer"
           className="font-epic text-ember-glow text-glow-ember ring-ember/50 hover:bg-ember/10 mt-[2.4cqmin] self-start rounded-full px-[3.4cqmin] py-[1.4cqmin] text-[clamp(0.55rem,1.9cqmin,0.74rem)] tracking-[0.22em] uppercase ring-1 transition-colors"
         >
-          {VEDIN.cta.en} ↗<span className="sr-only"> (opens in a new tab)</span>
-        </a>
-      </div>
-    ),
-  },
-  {
-    key: "fortune-vedin-my",
-    head: "ကံကြမ္မာ · Vedin",
-    render: () => (
-      <div lang="my" className="flex h-full flex-col justify-center">
-        <p className={`${MYANMAR} text-ember`}>{VEDIN.label.my}</p>
-        <h3 className="font-myanmar text-parchment mt-[1.6cqmin] text-[clamp(1rem,4cqmin,1.6rem)] leading-[1.7]">
-          {VEDIN.heading.my}
-        </h3>
-        <Rule />
-        <p className={MYANMAR}>{VEDIN.body.my}</p>
-        <a
-          href={VEDIN.href}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="font-myanmar text-ember-glow ring-ember/50 hover:bg-ember/10 mt-[3cqmin] self-start rounded-full px-[3.4cqmin] py-[1.2cqmin] text-[clamp(0.75rem,2.4cqmin,0.95rem)] ring-1 transition-colors"
-        >
-          {VEDIN.cta.my} ↗
+          {t.fortune.vedin.cta}
+          <ExternalMark t={t} />
         </a>
       </div>
     ),
   },
   {
     key: "fortune-spread",
-    head: "Fortune",
-    render: () => (
+    head: (t) => t.chapters.fortune.label,
+    render: ({ t }) => (
       <div className="flex h-full flex-col">
         <Photo asset={MEDIA.tarot.spread} />
-        <p className="font-display text-parchment mt-[3.4cqmin] text-center text-[clamp(1.2rem,5.4cqmin,2.3rem)] leading-[1.1]">
-          {TAROT.spreadLine}
+        <p className="font-display text-parchment mt-[3.4cqmin] text-center text-[clamp(1.2rem,5.4cqmin,2.3rem)] leading-[1.2]">
+          {t.fortune.tarot.spreadLine}
         </p>
-        <p className={`${BODY} mt-[1.4cqmin] text-center`}>{TAROT.spreadSub}</p>
+        <p className={`${BODY} mt-[1.4cqmin] text-center`}>{t.fortune.tarot.spreadSub}</p>
       </div>
     ),
   },
   {
     key: "fortune-verse",
     bleed: true,
-    render: () => (
+    render: ({ t }) => (
       <div className="absolute inset-0">
         <Image
           {...imageProps(SACRED_VERSE.backdrop, { fill: true })}
@@ -840,7 +864,7 @@ export const PAGES: readonly PageDef[] = [
         />
         <div className="absolute inset-0 bg-[radial-gradient(70%_60%_at_50%_50%,rgb(6_8_11/0.55),rgb(6_8_11/0.88))]" />
         <div className="absolute inset-[12cqmin] flex flex-col items-center justify-center text-center">
-          <p className={EYEBROW}>The Sacred Verse</p>
+          <p className={EYEBROW}>{t.fortune.verseEyebrow}</p>
           <Rule />
           <p
             lang={SACRED_VERSE.lang}
@@ -856,14 +880,14 @@ export const PAGES: readonly PageDef[] = [
   /* ============================ BACK MATTER ============================ */
   {
     key: "correspondence",
-    head: "Correspondence",
+    head: (t) => t.correspondence.head,
     anchor: "contact",
-    render: () => (
+    render: ({ t }) => (
       <div className="flex h-full flex-col justify-center">
-        <p className={EYEBROW}>{CORRESPONDENCE.eyebrow}</p>
-        <h2 className="font-epic text-parchment mt-[2cqmin] text-[clamp(1.6rem,8cqmin,3.4rem)] leading-none">
-          Write to{" "}
-          <span className="font-script text-ember-glow text-glow-ember italic">me</span>
+        <p className={EYEBROW}>{t.correspondence.eyebrow}</p>
+        <h2 className="font-epic text-parchment mt-[2cqmin] text-[clamp(1.5rem,7.4cqmin,3.2rem)] leading-[1.15]">
+          {t.correspondence.heading[0]}{" "}
+          <span className="font-script text-ember-glow text-glow-ember italic">{t.correspondence.heading[1]}</span>
         </h2>
         <a
           href={`mailto:${CONTACT_EMAIL}`}
@@ -873,24 +897,19 @@ export const PAGES: readonly PageDef[] = [
         </a>
         {SOCIAL_LINKS.length > 0 ? (
           <>
-            <p className={`${EYEBROW} text-ember/60 mt-[7cqmin]`}>{CORRESPONDENCE.waystones}</p>
+            <p className={`${EYEBROW} text-ember/60 mt-[7cqmin]`}>{t.correspondence.waystones}</p>
             <ul className="mt-[2.4cqmin] space-y-[2cqmin]">
               {SOCIAL_LINKS.map((s) => (
                 <li key={s.id}>
-                  <a
-                    href={s.href}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="group flex items-center gap-[2.4cqmin]"
-                  >
+                  <a href={s.href} target="_blank" rel="noopener noreferrer" className="group flex items-center gap-[2.4cqmin]">
                     <Rune name={s.rune} className="text-ember group-hover:text-ember-glow h-[5cqmin] w-[3cqmin] transition-colors" />
                     <span className="font-script text-parchment group-hover:text-ember-glow text-[clamp(1rem,3.8cqmin,1.5rem)] italic transition-colors">
                       {s.label}
                     </span>
                     <span className="font-epic text-ember/50 text-[clamp(0.5rem,1.7cqmin,0.66rem)] tracking-[0.2em] uppercase">
-                      {s.runeName}
+                      {t.correspondence.runeNames[s.id]}
                     </span>
-                    <span className="sr-only"> (opens in a new tab)</span>
+                    <span className="sr-only"> {t.ui.opensNewTab}</span>
                   </a>
                 </li>
               ))}
@@ -902,37 +921,36 @@ export const PAGES: readonly PageDef[] = [
   },
   {
     key: "colophon",
-    head: "Colophon",
+    head: (t) => t.colophon.head,
     /* The global footer lives here now, and only here: the last page. */
-    render: ({ goTo, pageOf }) => (
+    render: ({ goTo, pageOf, t }) => (
       <footer className="flex h-full flex-col">
-        <p className="font-script text-parchment text-[clamp(1.1rem,4.6cqmin,1.9rem)] leading-[1.2] italic">
-          {MANIFESTO.lineA};
+        <p className="font-script text-parchment text-[clamp(1.1rem,4.6cqmin,1.9rem)] leading-[1.25] italic">
+          {t.manifesto.lineA};
           <br />
-          <span className="text-ember-glow">{MANIFESTO.lineB}</span>
+          <span className="text-ember-glow">{t.manifesto.lineB}</span>
         </p>
         <Rule />
         <div className="grid grid-cols-2 gap-[4cqmin]">
-          <nav aria-label="Index">
-            <p className={EYEBROW}>{COLOPHON.index.en}</p>
-            <p lang="my" className={`${MYANMAR} text-parchment/55`}>{COLOPHON.index.my}</p>
+          <nav aria-label={t.colophon.index}>
+            <p className={EYEBROW}>{t.colophon.index}</p>
             <ul className="mt-[1.6cqmin] space-y-[1cqmin]">
               {NAV_LINKS.map((l) => (
                 <li key={l.href}>
                   <button
                     type="button"
                     onClick={() => goTo(l.chapter)}
-                    className="font-script text-parchment/85 hover:text-ember-glow text-[clamp(0.9rem,3cqmin,1.2rem)] italic transition-colors"
+                    className="font-script text-parchment/85 hover:text-ember-glow text-left text-[clamp(0.9rem,3cqmin,1.2rem)] italic transition-colors"
                   >
-                    {l.label} <span className="font-epic text-ember/60 text-[0.7em] not-italic">{pageOf(l.chapter)}</span>
+                    {t.chapters[l.chapter].label}{" "}
+                    <span className="font-epic text-ember/60 text-[0.7em] not-italic">{pageOf(l.chapter)}</span>
                   </button>
                 </li>
               ))}
             </ul>
           </nav>
           <div>
-            <p className={EYEBROW}>{COLOPHON.connect.en}</p>
-            <p lang="my" className={`${MYANMAR} text-parchment/55`}>{COLOPHON.connect.my}</p>
+            <p className={EYEBROW}>{t.colophon.connect}</p>
             <ul className="mt-[1.6cqmin] space-y-[1cqmin]">
               {SOCIAL_LINKS.map((s) => (
                 <li key={s.id}>
@@ -943,7 +961,7 @@ export const PAGES: readonly PageDef[] = [
                     className="font-script text-parchment/85 hover:text-ember-glow text-[clamp(0.9rem,3cqmin,1.2rem)] italic transition-colors"
                   >
                     {s.label}
-                    <span className="sr-only"> (opens in a new tab)</span>
+                    <span className="sr-only"> {t.ui.opensNewTab}</span>
                   </a>
                 </li>
               ))}
@@ -958,20 +976,20 @@ export const PAGES: readonly PageDef[] = [
             </ul>
           </div>
         </div>
-        <p className={`${BODY} mt-[4cqmin] text-[clamp(0.8rem,2.6cqmin,1.05rem)]`}>{COLOPHON.brandLine.en}</p>
-        <p lang="my" className={`${MYANMAR} mt-[1cqmin]`}>{COLOPHON.brandLine.my}</p>
+        <p className={`${BODY} mt-[4cqmin] text-[clamp(0.8rem,2.6cqmin,1.05rem)]`}>{t.colophon.brandLine}</p>
         <div className="mt-auto flex items-end justify-between gap-[3cqmin]">
           <p className="font-sans text-parchment/60 text-[clamp(0.52rem,1.8cqmin,0.7rem)] tracking-[0.04em]">
-            © {COLOPHON.year} {BRAND.name}. All rights reserved.
+            © {COPYRIGHT_YEAR} {t.about.name}. {t.colophon.rights}
           </p>
           <button
             type="button"
             onClick={() => goTo("cover")}
             className="font-epic text-ember hover:text-ember-glow ring-ember/40 shrink-0 rounded-full px-[2.4cqmin] py-[1cqmin] text-[clamp(0.5rem,1.7cqmin,0.66rem)] tracking-[0.18em] uppercase ring-1 transition-colors"
           >
-            ↺ {COLOPHON.restart.en}
+            ↺ {t.colophon.restart}
           </button>
         </div>
+        <p className={`${EYEBROW} text-ember/55 mt-[2.4cqmin] text-center`}>{t.ui.closeHint} ›</p>
       </footer>
     ),
   },

@@ -9,48 +9,45 @@
  *  Desktop (wide and landscape) shows a two-page spread; anything else shows
  *  one page filling the screen exactly (100dvh × 100vw).
  *
- *  WHY NOT react-pageflip
+ *  SOFT PAPER, NOT CARDBOARD
  *  ---------------------------------------------------------------------------
- *  It moves page DOM nodes around outside React and has not been updated for
- *  React 19. Here every page is rendered ONCE, with a stable key, and is never
- *  re-parented: a turn only changes the transform on the page elements that
- *  are turning. That matters for the frontispiece's WebGL canvas and for the
- *  reels — re-mounting them on every turn would re-create a GPU context each
- *  time, which is exactly the kind of churn that crashed the site before.
+ *  A page is not rotated as a rigid board. It is FOLDED, the way paper
+ *  behaves when you lift its corner: the corner C travels to a point P, and
+ *  the fold line is the perpendicular bisector of C→P. Everything follows
+ *  from that one line —
  *
- *  HOW A TURN IS DRAWN
+ *    front   the page you are leaving, CLIPPED to the part of the sheet on
+ *            the spine side of the fold (clip-path polygon);
+ *    back    the page you are reaching, drawn as the lifted flap: the
+ *            sheet's far side REFLECTED across the fold (one affine matrix),
+ *            clipped to the flap;
+ *    curl    a gradient on the flap, dark at the crease and catching light
+ *            just beyond it — that is what reads as the paper bending;
+ *    shadow  a soft gradient thrown by the flap onto the page it uncovers.
+ *
+ *  P moves along an arc — the corner rises as it crosses and settles as it
+ *  lands — or follows the reader's finger exactly while dragging, released
+ *  into a spring that carries the flick's velocity. It is the technique the
+ *  soft-page book libraries use, written here so every page stays a live
+ *  React element (links, reels, the WebGL frontispiece keep working and are
+ *  never re-mounted). Per frame it writes one transform and one clip-path
+ *  to two elements: no layout, no React render.
+ *
+ *  CLOSING THE BOOK
  *  ---------------------------------------------------------------------------
- *  A turning leaf is two pages back to back, hinged on the spine:
- *
- *      front  rotateY(r)                                  (the page you leave)
- *      back   rotateY(r) translateX(100%) rotateY(180deg) (the page you reach)
- *
- *  with transform-origin on the spine and backface-visibility hidden, driven
- *  by ONE motion value r (0 → −180 forward, −180 → 0 backward). The back
- *  page's extra "translateX(100%) rotateY(180deg)" mirrors it into the same
- *  footprint facing the other way, so at r = −180 it lands exactly where the
- *  left page sits, readable. Shading on both faces and on the pages beneath
- *  is derived from the same r. Only transform and opacity ever change, so a
- *  turn is composited entirely on the GPU: 60 FPS on phones.
- *
- *  A jump (the contents page, the thumb-index tabs) is still ONE turn: the
- *  leaf's back and the page revealed beneath are simply the target's pages.
+ *  Turning past the colophon slams the back board over the last page — the
+ *  one RIGID motion in the book, because boards do not bend — the desk
+ *  jolts, and EndScene takes over: the book face-down beside a portal.
  *
  *  INPUT — all of it ends in the same turn:
- *    wheel / trackpad   accumulated, one turn per gesture (inertia ignored)
- *    drag / swipe       the leaf follows the finger; released past a third
- *                       of the way, or flicked, it completes with a spring
- *                       carrying the flick's velocity — otherwise it falls back
- *    tap                on the outer fifth of a page (not on a link)
+ *    wheel / trackpad   one turn per gesture (inertia ignored)
+ *    drag / swipe       the fold follows the finger
+ *    tap                on the outer fifth of a page (not on a link or image)
  *    keys               ← → PageUp PageDown Space Home End
  *
- *  WHAT IS IN THE DOM
- *  ---------------------------------------------------------------------------
- *  Every page is rendered, so crawlers and screen-reader "find" see the whole
- *  book. Pages that are not on screen are display:none — their images do not
- *  load and their reels never start. The pages one turn away in each
- *  direction are kept visibility:hidden instead, so their images are already
- *  decoded when a turn reveals them.
+ *  DOM: every page is rendered (crawlers and find-in-page see the book).
+ *  Off-screen pages are display:none; the pages one turn away are
+ *  visibility:hidden so their images are decoded before a turn reveals them.
  * ============================================================================
  */
 
@@ -67,18 +64,22 @@ import {
 } from "react";
 import {
   animate,
+  frame,
   motion,
+  useAnimationControls,
   useMotionValue,
   useReducedMotion,
-  useTransform,
-  type MotionValue,
 } from "motion/react";
 
-import PageFrame, { type PageSide } from "@/components/book/PageFrame";
+import ChapterCorners from "@/components/book/ChapterCorners";
+import EndScene from "@/components/book/EndScene";
+import PageFrame, { toRoman, type PageSide } from "@/components/book/PageFrame";
 import { PAGES, type BookTarget, type PageCtx } from "@/components/book/pages";
 import Rune from "@/components/mystic/Rune";
-import { ARTIFACTS } from "@/config/journal";
-import { NAV_LINKS } from "@/config/navigation";
+import { CHAPTER_RUNES } from "@/config/bookContent";
+import { NAV_LINKS, type ChapterId } from "@/config/navigation";
+import { useDict, useLang, useLangReady } from "@/i18n/language";
+import { fmt, localDigits } from "@/i18n/types";
 
 /* ---------------------------------------------------------------------------
  * CONSTANTS
@@ -89,17 +90,16 @@ const N = PAGES.length;
 /** Two-page spread only where two readable pages actually fit side by side. */
 const SPREAD_QUERY = "(min-width: 900px) and (min-aspect-ratio: 1/1)";
 
-/** Wheel distance that turns one page, and the quiet that ends a gesture. */
 const WHEEL_STEP = 60;
 const WHEEL_QUIET_MS = 220;
 
-/** Drag: pixels before a gesture counts, and how far/fast completes a turn. */
 const DRAG_SLOP = 10;
-const DRAG_COMPLETE = 0.33;
 const FLICK_PX_PER_MS = 0.45;
 
-const TURN_TWEEN = { duration: 0.85, ease: [0.45, 0.05, 0.25, 1] } as const;
-const TURN_SPRING = { type: "spring", stiffness: 110, damping: 19, restDelta: 0.4 } as const;
+/** How high the corner rises mid-turn, as a share of page height. */
+const LIFT = 0.22;
+const TURN_SECONDS = 1.05;
+const TURN_EASE = [0.4, 0, 0.2, 1] as const;
 
 /** First page (0-based) of every jump target. */
 const ANCHORS = PAGES.reduce(
@@ -109,6 +109,16 @@ const ANCHORS = PAGES.reduce(
   },
   { cover: 0 } as Record<BookTarget, number>,
 );
+
+/** The chapter a page belongs to — null for front and back matter. */
+function chapterOf(page: number): ChapterId | null {
+  if (page >= (ANCHORS.contact ?? N)) return null;
+  let found: ChapterId | null = null;
+  for (const l of NAV_LINKS) {
+    if (page >= (ANCHORS[l.chapter] ?? N)) found = l.chapter;
+  }
+  return found;
+}
 
 /* ---------------------------------------------------------------------------
  * LAYOUT MODE
@@ -120,7 +130,6 @@ function subscribeSpread(onChange: () => void) {
   return () => mq.removeEventListener("change", onChange);
 }
 
-/** Server and first paint assume a phone; the client corrects on hydration. */
 function useSpread() {
   return useSyncExternalStore(
     subscribeSpread,
@@ -130,39 +139,173 @@ function useSpread() {
 }
 
 /* ---------------------------------------------------------------------------
+ * THE FOLD — pure geometry, in the turning page's own pixel coordinates
+ * (origin at its top-left, the spine along x = 0)
+ * ------------------------------------------------------------------------ */
+
+type Pt = [number, number];
+
+/** Keep the paper from tearing: a corner cannot travel further from the
+    spine than the page is wide, nor further from the far spine corner than
+    the page's diagonal. */
+function constrain(p: Pt, W: number, H: number, cy: number): Pt {
+  let [x, y] = p;
+  const near: Pt = [0, cy];
+  let dx = x - near[0];
+  let dy = y - near[1];
+  let d = Math.hypot(dx, dy);
+  if (d > W) {
+    x = near[0] + (dx * W) / d;
+    y = near[1] + (dy * W) / d;
+  }
+  const far: Pt = [0, H - cy];
+  const diag = Math.hypot(W, H);
+  dx = x - far[0];
+  dy = y - far[1];
+  d = Math.hypot(dx, dy);
+  if (d > diag) {
+    x = far[0] + (dx * diag) / d;
+    y = far[1] + (dy * diag) / d;
+  }
+  return [x, y];
+}
+
+/** The rectangle W×H, clipped to the half-plane where side(p) >= 0. */
+function clipRect(W: number, H: number, side: (p: Pt) => number): Pt[] {
+  const rect: Pt[] = [
+    [0, 0],
+    [W, 0],
+    [W, H],
+    [0, H],
+  ];
+  const out: Pt[] = [];
+  for (let i = 0; i < 4; i += 1) {
+    const a = rect[i]!;
+    const b = rect[(i + 1) % 4]!;
+    const fa = side(a);
+    const fb = side(b);
+    if (fa >= 0) out.push(a);
+    if (fa >= 0 !== fb >= 0) {
+      const k = fa / (fa - fb);
+      out.push([a[0] + k * (b[0] - a[0]), a[1] + k * (b[1] - a[1])]);
+    }
+  }
+  return out;
+}
+
+const EMPTY_CLIP = "polygon(0 0, 0 0, 0 0)";
+const poly = (pts: Pt[]) =>
+  pts.length < 3
+    ? EMPTY_CLIP
+    : `polygon(${pts.map(([x, y]) => `${x.toFixed(1)}px ${y.toFixed(1)}px`).join(",")})`;
+
+/** A gradient strip laid along a line: its left edge on the line through q,
+    extending in direction m. For a strip whose transform-origin is its
+    top-left corner. */
+function stripTransform(q: Pt, m: Pt, length: number) {
+  const angle = Math.atan2(m[1], m[0]);
+  return `translate(${q[0].toFixed(1)}px, ${q[1].toFixed(1)}px) rotate(${angle}rad) translate(0px, ${(-length / 2).toFixed(1)}px)`;
+}
+
+interface FoldEls {
+  front: HTMLElement | null;
+  back: HTMLElement | null;
+  curl: HTMLElement | null;
+  shadow: HTMLElement | null;
+}
+
+/** Draw one frame of the fold. */
+function drawFold(els: FoldEls, W: number, H: number, cy: number, raw: Pt) {
+  const { front, back, curl, shadow } = els;
+  const C: Pt = [W, cy];
+  const P = constrain(raw, W, H, cy);
+  const dx = P[0] - C[0];
+  const dy = P[1] - C[1];
+  const len = Math.hypot(dx, dy);
+
+  if (len < 0.5) {
+    if (front) front.style.clipPath = "";
+    if (back) back.style.clipPath = EMPTY_CLIP;
+    if (shadow) shadow.style.opacity = "0";
+    return;
+  }
+
+  const n: Pt = [dx / len, dy / len];
+  const M: Pt = [(C[0] + P[0]) / 2, (C[1] + P[1]) / 2];
+  const side = (p: Pt) => (p[0] - M[0]) * n[0] + (p[1] - M[1]) * n[1];
+
+  /* FRONT: the part of the sheet still lying flat. */
+  if (front) front.style.clipPath = poly(clipRect(W, H, side));
+
+  /* BACK: the flap. Reflection across the fold (I − 2nnᵀ) composed with the
+     mirror that turns the sheet's far side the right way round. */
+  const lifted = clipRect(W, H, (p) => -side(p));
+  if (back) {
+    const [nx, ny] = n;
+    const a = -(1 - 2 * nx * nx);
+    const b = 2 * nx * ny;
+    const c = -2 * nx * ny;
+    const d = 1 - 2 * ny * ny;
+    const mn = 2 * (M[0] * nx + M[1] * ny);
+    const e = W * (1 - 2 * nx * nx) + mn * nx;
+    const f = -2 * W * nx * ny + mn * ny;
+    back.style.transformOrigin = "0 0";
+    back.style.transform = `matrix(${a}, ${b}, ${c}, ${d}, ${e}, ${f})`;
+    back.style.clipPath = poly(lifted.map(([x, y]) => [W - x, y]));
+  }
+
+  /* How far through the turn — 0 lying flat, 1 fully over. */
+  const progress = Math.min(Math.max(-dx / (2 * W), 0), 1);
+  const bend = Math.sin(Math.PI * Math.min(progress * 1.15, 1));
+  const diag = Math.hypot(W, H) * 2;
+
+  /* CURL on the flap, in the back page's own coordinates: from the crease
+     into the flap. */
+  if (curl) {
+    const width = Math.max(len * 0.55, 24);
+    curl.style.width = `${width}px`;
+    curl.style.height = `${diag}px`;
+    curl.style.transform = stripTransform([W - M[0], M[1]], [n[0], -n[1]], diag);
+    curl.style.opacity = String(0.35 + 0.65 * bend);
+  }
+
+  /* SHADOW the flap throws on the page it uncovers. */
+  if (shadow) {
+    const width = Math.max(len * 0.45, 20);
+    shadow.style.width = `${width}px`;
+    shadow.style.height = `${diag}px`;
+    shadow.style.transform = stripTransform(M, [-n[0], -n[1]], diag);
+    shadow.style.opacity = String(0.9 * bend);
+  }
+}
+
+function clearFold(el: HTMLElement | null) {
+  if (!el) return;
+  el.style.clipPath = "";
+  el.style.transform = "";
+  el.style.transformOrigin = "";
+}
+
+/* ---------------------------------------------------------------------------
  * ROLES — where each page is right now
  * ------------------------------------------------------------------------ */
 
-type Role =
-  | "left" //      static, left of the spine
-  | "right" //     static, right of the spine
-  | "front" //     turning leaf, the face you are leaving
-  | "back" //      turning leaf, the face you are reaching
-  | "single" //    static, alone on a phone
-  | "under" //     phone: the page revealed beneath a turning leaf
-  | "preload" //   one turn away: invisible, but its images load
-  | "none"; //     display:none
+type Role = "left" | "right" | "front" | "back" | "single" | "under" | "preload" | "none";
 
-/** A turn between two "units" — spreads on desktop, pages on a phone. */
 interface Turn {
-  /** The lower and higher unit. The leaf always hinges between them. */
   a: number;
   b: number;
   forward: boolean;
-  /** The page to settle on when the turn completes. */
   toPage: number;
+  /** Turning the top corner rather than the bottom one. */
+  top: boolean;
 }
 
-function assignRoles(
-  spread: boolean,
-  unit: number,
-  turn: Turn | null,
-): Map<number, Role> {
+function assignRoles(spread: boolean, unit: number, turn: Turn | null): Map<number, Role> {
   const roles = new Map<number, Role>();
   const set = (i: number, role: Role) => {
     if (i >= 0 && i < N) roles.set(i, role);
   };
-
   if (spread) {
     if (turn) {
       set(2 * turn.a - 1, "left");
@@ -170,9 +313,7 @@ function assignRoles(
       set(2 * turn.a, "front");
       set(2 * turn.b - 1, "back");
     } else {
-      [2 * unit - 3, 2 * unit - 2, 2 * unit + 1, 2 * unit + 2].forEach((i) =>
-        set(i, "preload"),
-      );
+      [2 * unit - 3, 2 * unit - 2, 2 * unit + 1, 2 * unit + 2].forEach((i) => set(i, "preload"));
       set(2 * unit - 1, "left");
       set(2 * unit, "right");
     }
@@ -195,52 +336,59 @@ function PageSlot({
   index,
   role,
   spread,
-  transform,
-  shade,
   ctx,
+  slotRef,
 }: {
   index: number;
   role: Role;
   spread: boolean;
-  transform: MotionValue<string>;
-  shade: MotionValue<number>;
   ctx: PageCtx;
+  slotRef: (el: HTMLElement | null) => void;
 }) {
   const page = PAGES[index]!;
-  /* In a spread a page's side never changes: even pages are rectos (right),
-     odd pages versos (left). Fixed, so the frame never re-renders mid-turn. */
   const side: PageSide = spread ? (index % 2 === 0 ? "right" : "left") : "single";
+  /* Front and back both sit in the right-hand slot: the back is reflected
+     out of it by its matrix. */
   const onRight = role === "right" || role === "front" || role === "back";
   const shown = role !== "none" && role !== "preload";
-  const turning = role === "front" || role === "back";
+  const z = role === "back" ? 25 : role === "front" ? 20 : 10;
 
+  /* transform and clip-path are NEVER set here — the fold writes them
+     imperatively, and React must not fight it for those two properties. */
   const style: CSSProperties = {
     left: spread && onRight ? "50%" : 0,
     width: spread ? "50%" : "100%",
     display: role === "none" ? "none" : undefined,
     visibility: role === "preload" ? "hidden" : undefined,
-    zIndex: turning ? 20 : 10,
-    backfaceVisibility: turning ? "hidden" : undefined,
-    WebkitBackfaceVisibility: turning ? "hidden" : undefined,
+    zIndex: z,
   };
 
+  const n = index + 1;
   return (
-    <motion.section
-      aria-label={`Page ${index + 1}`}
+    <section
+      ref={slotRef}
+      aria-label={fmt(ctx.t.ui.page, { n: localDigits(n, ctx.lang) })}
       aria-hidden={!shown}
       inert={!shown}
-      className="absolute top-0 h-full origin-left"
-      style={{ ...style, transform }}
+      className="absolute top-0 h-full"
+      style={style}
     >
-      <PageFrame side={side} number={index + 1} head={page.head} bleed={page.bleed}>
+      <PageFrame
+        side={side}
+        folio={ctx.lang === "my" ? localDigits(n, "my") : toRoman(n)}
+        pageLabel={fmt(ctx.t.ui.page, { n: localDigits(n, ctx.lang) })}
+        head={page.head?.(ctx.t)}
+        bleed={page.bleed}
+      >
         {page.render({ ...ctx, active: role !== "none" })}
       </PageFrame>
-      <motion.div
+      {/* The crease's curl — positioned by drawFold while this is the flap. */}
+      <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-black"
-        style={{ opacity: shade }}
+        data-curl
+        className="page-curl pointer-events-none absolute top-0 left-0 origin-top-left opacity-0"
       />
-    </motion.section>
+    </section>
   );
 }
 
@@ -251,47 +399,87 @@ function PageSlot({
 export default function Book({ start = "cover" }: { start?: BookTarget }) {
   const spread = useSpread();
   const reduceMotion = useReducedMotion() ?? false;
+  const t = useDict();
+  const lang = useLang();
+  useLangReady();
 
   const [page, setPage] = useState(() => ANCHORS[start] ?? 0);
   const [turn, setTurn] = useState<Turn | null>(null);
   const [turned, setTurned] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const [closed, setClosed] = useState(false);
   const busy = useRef(false);
   const stageRef = useRef<HTMLDivElement>(null);
+  const slots = useRef(new Map<number, HTMLElement>());
+  const shadowRef = useRef<HTMLDivElement>(null);
+  const paperBackRef = useRef<HTMLDivElement>(null);
+  const paperCurlRef = useRef<HTMLDivElement>(null);
+  const turnRef = useRef<Turn | null>(null);
+  const deskControls = useAnimationControls();
 
-  const unitOf = useCallback(
-    (p: number) => (spread ? Math.floor((p + 1) / 2) : p),
-    [spread],
-  );
+  const unitOf = useCallback((p: number) => (spread ? Math.floor((p + 1) / 2) : p), [spread]);
   const unit = unitOf(page);
   const lastUnit = unitOf(N - 1);
 
-  /* ---------------- motion ---------------- */
+  /* The corner's position, in the turning page's coordinates. */
+  const px = useMotionValue(0);
+  const py = useMotionValue(0);
+  /* The slam's angle. On a spread the colophon itself rides the board over,
+     so the reader sees the last page swing shut, not a stand-in. */
+  const slamRot = useMotionValue(0);
 
-  const rot = useMotionValue(0);
-  const none = useMotionValue("none");
-  const frontT = useTransform(rot, (r) => `rotateY(${r}deg)`);
-  const backT = useTransform(
-    rot,
-    (r) => `rotateY(${r}deg) translateX(100%) rotateY(180deg)`,
-  );
-  /* Light: a face darkens as it tilts away from the lamp; the page being
-     uncovered starts in the leaf's shadow; the page being covered dims. */
-  const frontShade = useTransform(rot, [0, -90, -180], [0, 0.5, 0.7]);
-  const backShade = useTransform(rot, [0, -90, -180], [0.7, 0.45, 0]);
-  const revealShade = useTransform(rot, [0, -180], [0.6, 0]);
-  const coverShade = useTransform(rot, [0, -180], [0, 0.35]);
-  const noShade = useMotionValue(0);
+  /* ---------------- drawing ---------------- */
 
-  /* Back to rest only after React has committed the settled roles, so the
-     leaf can never flash at 0° over the new page for a frame. */
+  const pageSize = useCallback(() => {
+    const stage = stageRef.current;
+    const W = stage ? stage.clientWidth / (spread ? 2 : 1) : 1;
+    const H = stage ? stage.clientHeight : 1;
+    return { W, H };
+  }, [spread]);
+
+  const draw = useCallback(() => {
+    const tr = turnRef.current;
+    if (!tr) return;
+    const front = slots.current.get(spread ? 2 * tr.a : tr.a) ?? null;
+    const back = spread ? (slots.current.get(2 * tr.b - 1) ?? null) : paperBackRef.current;
+    const curl = spread ? (back?.querySelector<HTMLElement>("[data-curl]") ?? null) : paperCurlRef.current;
+    const { W, H } = pageSize();
+    drawFold({ front, back, curl, shadow: shadowRef.current }, W, H, tr.top ? 0 : H, [px.get(), py.get()]);
+  }, [pageSize, px, py, spread]);
+
+  /* Redraw whenever the corner moves — batched into Motion's render step,
+     so it lands in the same frame the values changed. */
+  useEffect(() => {
+    const schedule = () => frame.render(draw);
+    const offX = px.on("change", schedule);
+    const offY = py.on("change", schedule);
+    return () => {
+      offX();
+      offY();
+    };
+  }, [draw, px, py]);
+
+  /* A turn's first frame is drawn BEFORE paint, so the incoming flap never
+     flashes unfolded; and when it ends, every inline fold style is cleared
+     before the settled roles paint. */
   useLayoutEffect(() => {
-    if (!turn) rot.set(0);
-  }, [turn, rot]);
+    turnRef.current = turn;
+    if (turn) {
+      draw();
+      return;
+    }
+    slots.current.forEach((el) => {
+      clearFold(el);
+      const curl = el.querySelector<HTMLElement>("[data-curl]");
+      if (curl) curl.style.opacity = "0";
+    });
+    if (shadowRef.current) shadowRef.current.style.opacity = "0";
+  }, [turn, draw]);
 
   /* ---------------- turning ---------------- */
 
   const begin = useCallback(
-    (toPage: number): Turn | null => {
+    (toPage: number, top = false): Turn | null => {
       if (busy.current) return null;
       const target = Math.min(Math.max(toPage, 0), N - 1);
       const to = unitOf(target);
@@ -306,75 +494,140 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
       }
       busy.current = true;
       const forward = to > unit;
-      const next: Turn = {
-        a: Math.min(unit, to),
-        b: Math.max(unit, to),
-        forward,
-        toPage: target,
-      };
-      rot.set(forward ? 0 : -180);
+      const next: Turn = { a: Math.min(unit, to), b: Math.max(unit, to), forward, toPage: target, top };
+      const { W, H } = pageSize();
+      /* The corner starts where the turn begins: at rest (forward), or
+         already over on the far side (backward). */
+      px.jump(forward ? W : -W);
+      py.jump(top ? 0 : H);
       setTurn(next);
       return next;
     },
-    [reduceMotion, rot, unit, unitOf],
+    [pageSize, px, py, reduceMotion, unit, unitOf],
   );
 
-  const settle = useCallback(
-    (t: Turn, complete: boolean, velocity = 0) => {
-      const end = complete === t.forward ? -180 : 0;
-      const options = velocity
-        ? { ...TURN_SPRING, velocity }
-        : complete
-          ? TURN_TWEEN
-          : { duration: 0.35, ease: "easeOut" as const };
-      void animate(rot, end, options).then(() => {
-        if (complete) {
-          setPage(t.toPage);
-          setTurned(true);
-        }
-        setTurn(null);
-        busy.current = false;
-      });
+  const finish = useCallback((tr: Turn, complete: boolean) => {
+    if (complete) {
+      setPage(tr.toPage);
+      setTurned(true);
+    }
+    setTurn(null);
+    busy.current = false;
+  }, []);
+
+  /** A whole turn, as if by hand: the corner rises, crosses, and settles. */
+  const play = useCallback(
+    (tr: Turn) => {
+      const { W, H } = pageSize();
+      const cy = tr.top ? 0 : H;
+      const lift = (tr.top ? 1 : -1) * LIFT * H;
+      const [x0, x1] = tr.forward ? [W, -W] : [-W, W];
+      void Promise.all([
+        animate(px, [x0, x1], { duration: TURN_SECONDS, ease: TURN_EASE }),
+        animate(py, [cy, cy + lift, cy], { duration: TURN_SECONDS, ease: "easeInOut" }),
+      ]).then(() => finish(tr, true));
     },
-    [rot],
+    [finish, pageSize, px, py],
+  );
+
+  /** Release after a drag: complete or fall back, carrying the flick. */
+  const release = useCallback(
+    (tr: Turn, complete: boolean, vx: number, vy: number) => {
+      const { W, H } = pageSize();
+      const endX = complete === tr.forward ? -W : W;
+      const spring = { type: "spring" as const, stiffness: 120, damping: 20, restDelta: 0.5 };
+      void Promise.all([
+        animate(px, endX, { ...spring, velocity: vx }),
+        animate(py, tr.top ? 0 : H, { ...spring, velocity: vy }),
+      ]).then(() => finish(tr, complete));
+    },
+    [finish, pageSize, px, py],
   );
 
   const goToPage = useCallback(
     (p: number) => {
-      const t = begin(p);
-      if (t) settle(t, true);
+      const tr = begin(p);
+      if (tr) play(tr);
     },
-    [begin, settle],
+    [begin, play],
   );
 
-  /* The page you land on when turning one unit forward / back. */
-  const pageAtUnit = useCallback(
-    (u: number) => (spread ? Math.min(2 * u, N - 1) : u),
-    [spread],
-  );
+  /* ---------------- closing the book ---------------- */
+
+  const onSlammed = useCallback(async () => {
+    /* The thud: the desk jolts and settles. */
+    await deskControls.start({
+      x: [0, -7, 6, -4, 2, 0],
+      y: [0, 3, -2, 1, 0, 0],
+      transition: { duration: 0.42, ease: "easeOut" },
+    });
+    setClosing(false);
+    setClosed(true);
+    busy.current = false;
+  }, [deskControls]);
+
+  const slam = useCallback(() => {
+    if (busy.current || closed) return;
+    if (reduceMotion) {
+      setClosed(true);
+      return;
+    }
+    busy.current = true;
+    setClosing(true);
+    const lastPage = slots.current.get(N - 1);
+    const off = slamRot.on("change", (r) => {
+      if (!spread || !lastPage) return;
+      lastPage.style.transformOrigin = "left center";
+      lastPage.style.backfaceVisibility = "hidden";
+      lastPage.style.transform = `rotateY(${r}deg)`;
+    });
+    slamRot.jump(spread ? 0 : -100);
+    void animate(slamRot, spread ? -180 : 0, { duration: 0.55, ease: [0.55, 0, 0.9, 0.6] }).then(() => {
+      off();
+      clearFold(lastPage ?? null);
+      if (lastPage) lastPage.style.backfaceVisibility = "";
+      void onSlammed();
+    });
+  }, [closed, onSlammed, reduceMotion, slamRot, spread]);
+
+
+  const reopen = useCallback((at: number) => {
+    setClosed(false);
+    setPage(at);
+  }, []);
+
+  /* ---------------- navigation ---------------- */
+
+  const pageAtUnit = useCallback((u: number) => (spread ? Math.min(2 * u, N - 1) : u), [spread]);
   const next = useCallback(() => {
+    if (closed) return;
     if (unit < lastUnit) goToPage(pageAtUnit(unit + 1));
-  }, [goToPage, lastUnit, pageAtUnit, unit]);
+    else slam();
+  }, [closed, goToPage, lastUnit, pageAtUnit, slam, unit]);
   const prev = useCallback(() => {
+    if (closed) {
+      reopen(N - 1);
+      return;
+    }
     if (unit > 0) goToPage(pageAtUnit(unit - 1));
-  }, [goToPage, pageAtUnit, unit]);
+  }, [closed, goToPage, pageAtUnit, reopen, unit]);
 
   const ctx = useMemo<PageCtx>(
     () => ({
       goTo: (target) => goToPage(ANCHORS[target] ?? 0),
       pageOf: (target) => (ANCHORS[target] ?? 0) + 1,
       active: true,
+      t,
+      lang,
     }),
-    [goToPage],
+    [goToPage, lang, t],
   );
 
   /* ---------------- wheel & keys ---------------- */
 
-  const introOpen = () =>
-    document.documentElement.dataset.book !== "open" &&
-    Boolean(document.querySelector(".book-intro"));
-
   useEffect(() => {
+    const introOpen = () =>
+      document.documentElement.dataset.book !== "open" && Boolean(document.querySelector(".book-intro"));
     let acc = 0;
     let lastEvent = 0;
     let locked = false;
@@ -408,7 +661,7 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
       const el = e.target as HTMLElement | null;
       if (el?.closest("input, textarea, select, [contenteditable]")) return;
       const key = e.key;
-      if (key === "ArrowRight" || key === "PageDown" || (key === " " && !el?.closest("button, a"))) {
+      if (key === "ArrowRight" || key === "PageDown" || (key === " " && !el?.closest("button, a, [role=button]"))) {
         e.preventDefault();
         next();
       } else if (key === "ArrowLeft" || key === "PageUp") {
@@ -416,10 +669,11 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
         prev();
       } else if (key === "Home") {
         e.preventDefault();
-        goToPage(0);
+        if (closed) reopen(0);
+        else goToPage(0);
       } else if (key === "End") {
         e.preventDefault();
-        goToPage(N - 1);
+        if (!closed) goToPage(N - 1);
       }
     };
 
@@ -429,7 +683,7 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
       window.removeEventListener("wheel", onWheel);
       window.removeEventListener("keydown", onKey);
     };
-  }, [goToPage, next, prev]);
+  }, [closed, goToPage, next, prev, reopen]);
 
   /* ---------------- drag, swipe & tap ---------------- */
 
@@ -437,10 +691,11 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
     id: number;
     x: number;
     y: number;
-    t: number;
     lastX: number;
+    lastY: number;
     lastT: number;
     vx: number;
+    vy: number;
     turn: Turn | null;
     moved: boolean;
   } | null>(null);
@@ -456,10 +711,11 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
       id: e.pointerId,
       x: e.clientX,
       y: e.clientY,
-      t: now,
       lastX: e.clientX,
+      lastY: e.clientY,
       lastT: now,
       vx: 0,
+      vy: 0,
       turn: null,
       moved: false,
     };
@@ -473,7 +729,9 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
     const now = performance.now();
     if (now > d.lastT) {
       d.vx = (e.clientX - d.lastX) / (now - d.lastT);
+      d.vy = (e.clientY - d.lastY) / (now - d.lastT);
       d.lastX = e.clientX;
+      d.lastY = e.clientY;
       d.lastT = now;
     }
 
@@ -481,41 +739,41 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
       if (Math.abs(dx) < DRAG_SLOP || Math.abs(dx) < Math.abs(dy)) return;
       d.moved = true;
       const forward = dx < 0;
-      if (forward ? unit >= lastUnit : unit <= 0) return;
-      d.turn = begin(pageAtUnit(unit + (forward ? 1 : -1)));
+      if (forward && unit >= lastUnit) {
+        slam();
+        return;
+      }
+      if (!forward && unit <= 0) return;
+      /* Grab the corner nearest the finger: the top half turns the top one. */
+      const rect = stageRef.current?.getBoundingClientRect();
+      const top = rect ? d.y - rect.top < rect.height / 2 : false;
+      d.turn = begin(pageAtUnit(unit + (forward ? 1 : -1)), top);
       if (d.turn) e.currentTarget.setPointerCapture(e.pointerId);
     }
 
-    const t = d.turn;
-    const stage = stageRef.current;
-    if (!t || !stage) return;
-    /* One page-width of travel is a full turn. */
-    const width = stage.clientWidth / (spread ? 2 : 1);
-    const progress = Math.min(Math.max(Math.abs(dx) / width, 0), 1);
-    rot.set(t.forward ? -180 * progress : -180 + 180 * progress);
+    const tr = d.turn;
+    if (!tr) return;
+    const { W, H } = pageSize();
+    /* The corner follows the finger from wherever the turn began. */
+    px.set((tr.forward ? W : -W) + dx);
+    py.set((tr.top ? 0 : H) + dy);
   };
 
   const endDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
     const d = drag.current;
     if (!d || d.id !== e.pointerId) return;
     drag.current = null;
-
     if (d.moved) dragEndedAt.current = performance.now();
-    const t = d.turn;
-    if (!t) return;
-
-    const stage = stageRef.current;
-    const width = (stage?.clientWidth ?? 1) / (spread ? 2 : 1);
-    const progress = Math.abs(e.clientX - d.x) / width;
-    const flick = t.forward ? d.vx < -FLICK_PX_PER_MS : d.vx > FLICK_PX_PER_MS;
-    const complete = progress > DRAG_COMPLETE || flick;
-    /* Finger speed (px/ms) → rotation speed (deg/s) for the spring. */
-    const degPerSec = (d.vx * 1000 * 180) / width;
-    settle(t, complete, e.type === "pointercancel" ? 0 : degPerSec || 0.001);
+    const tr = d.turn;
+    if (!tr) return;
+    const crossed = tr.forward ? px.get() < 0 : px.get() > 0;
+    const flick = tr.forward ? d.vx < -FLICK_PX_PER_MS : d.vx > FLICK_PX_PER_MS;
+    const cancelled = e.type === "pointercancel";
+    release(tr, !cancelled && (crossed || flick), d.vx * 1000, d.vy * 1000);
   };
 
   /* A tap on the outer fifth of a page turns it — like a paper book's
-     corner. Links, buttons and media inside the page keep their own clicks. */
+     corner. Links, buttons, media and photographs keep their own clicks. */
   const onClickCapture = (e: React.MouseEvent<HTMLDivElement>) => {
     if (performance.now() - dragEndedAt.current < 250) {
       e.preventDefault();
@@ -535,177 +793,190 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
   /* ---------------- render ---------------- */
 
   const roles = assignRoles(spread, unit, turn);
-
-  const motionFor = (role: Role) => {
-    switch (role) {
-      case "front":
-        return { transform: frontT, shade: frontShade };
-      case "back":
-        return { transform: backT, shade: backShade };
-      case "right":
-      case "under":
-        return { transform: none, shade: turn ? revealShade : noShade };
-      case "left":
-        return { transform: none, shade: turn ? coverShade : noShade };
-      default:
-        return { transform: none, shade: noShade };
-    }
-  };
-
-  /* Empty sides of a spread (inside the front and back boards). */
   const leftPage = turn ? 2 * turn.a - 1 : 2 * unit - 1;
   const rightPage = turn ? 2 * turn.b : 2 * unit;
-  const currentChapter = NAV_LINKS.reduce<string | null>(
-    (found, l) => (page >= (ANCHORS[l.chapter] ?? N) ? l.chapter : found),
-    null,
-  );
+  const chapter = closed ? null : chapterOf(page);
+  const setSlot = (i: number) => (el: HTMLElement | null) => {
+    if (el) slots.current.set(i, el);
+    else slots.current.delete(i);
+  };
 
   return (
-    <div
-      id="main"
-      className="book-desk fixed inset-0 flex h-dvh w-screen items-center justify-center overflow-hidden"
-    >
-      <h1 className="sr-only">A Mastery Journey of Myo Thant</h1>
+    <div id="main" lang={lang} className="book-root desk-wood fixed inset-0 h-dvh w-screen overflow-hidden">
+      <div aria-hidden="true" className="candle-pool pointer-events-none absolute inset-0" />
+      <h1 className="sr-only">{t.intro.titleLines.join(" ")}</h1>
 
-      <div
-        className={`relative ${spread ? "book-board" : ""}`}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={endDrag}
-        onPointerCancel={endDrag}
-        onClickCapture={onClickCapture}
-        style={{ touchAction: "pinch-zoom" }}
-      >
+      <motion.div animate={deskControls} className="flex h-full w-full items-center justify-center">
         <div
-          ref={stageRef}
-          className={`relative ${spread ? "book-stage-spread" : "book-stage-single"}`}
-          style={{ perspective: spread ? "2600px" : "1800px" }}
+          className={`relative ${spread ? "book-board" : ""}`}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+          onClickCapture={onClickCapture}
+          style={{ touchAction: "pinch-zoom", visibility: closed ? "hidden" : undefined }}
         >
-          {spread && leftPage < 0 ? (
-            <div aria-hidden="true" className="book-endpaper absolute inset-y-0 left-0 w-1/2" />
-          ) : null}
-          {spread && rightPage >= N ? (
-            <div aria-hidden="true" className="book-endpaper absolute inset-y-0 right-0 w-1/2" />
-          ) : null}
+          <div
+            ref={stageRef}
+            className={`relative ${spread ? "book-stage-spread" : "book-stage-single"}`}
+            style={{ perspective: "2600px" }}
+          >
+            {spread && leftPage < 0 ? (
+              <div aria-hidden="true" className="book-endpaper absolute inset-y-0 left-0 w-1/2" />
+            ) : null}
+            {spread && rightPage >= N ? (
+              <div aria-hidden="true" className="book-endpaper absolute inset-y-0 right-0 w-1/2" />
+            ) : null}
 
-          {PAGES.map((p, i) => {
-            const role = roles.get(i) ?? "none";
-            const m = motionFor(role);
-            return (
+            {PAGES.map((p, i) => (
               <PageSlot
                 key={p.key}
                 index={i}
-                role={role}
+                role={roles.get(i) ?? "none"}
                 spread={spread}
-                transform={m.transform}
-                shade={m.shade}
                 ctx={ctx}
+                slotRef={setSlot(i)}
               />
-            );
-          })}
+            ))}
 
-          {/* A phone page has no page behind it on the spine side — show the
-              blank back of the paper as it swings away. */}
-          {!spread && turn ? (
-            <motion.div
+            {/* The shadow the flap throws on the page it uncovers. Clipped to
+                the turning page's footprint, beneath the front and the flap. */}
+            <div
               aria-hidden="true"
-              className="book-paper-back absolute inset-0 origin-left"
-              style={{
-                transform: backT,
-                zIndex: 20,
-                backfaceVisibility: "hidden",
-                WebkitBackfaceVisibility: "hidden",
-              }}
-            />
+              className="pointer-events-none absolute top-0 h-full overflow-hidden"
+              style={{ left: spread ? "50%" : 0, width: spread ? "50%" : "100%", zIndex: 15 }}
+            >
+              <div ref={shadowRef} className="page-cast-shadow absolute top-0 left-0 origin-top-left opacity-0" />
+            </div>
+
+            {/* A phone page has no page behind it: its flap shows the blank
+                back of the paper. */}
+            {!spread ? (
+              <div
+                ref={paperBackRef}
+                aria-hidden="true"
+                className="book-paper-back pointer-events-none absolute inset-0"
+                style={{ zIndex: 25, clipPath: EMPTY_CLIP, display: turn ? undefined : "none" }}
+              >
+                <div ref={paperCurlRef} className="page-curl absolute top-0 left-0 origin-top-left opacity-0" />
+              </div>
+            ) : null}
+
+            {/* The slam: the back board swings over the last page. Rigid —
+                boards do not bend. */}
+            {closing ? (
+              <motion.div
+                aria-hidden="true"
+                className="absolute top-0 h-full"
+                style={{
+                  left: spread ? "50%" : 0,
+                  width: spread ? "50%" : "100%",
+                  zIndex: 40,
+                  transformOrigin: "left center",
+                  transformStyle: "preserve-3d",
+                  rotateY: slamRot,
+                }}
+              >
+                {/* The outside of the back board: faces away until the slam
+                    passes the vertical (spread), or swings in from the
+                    spine (phone). */}
+                <div
+                  className="book-leather absolute inset-0 rounded-r-md"
+                  style={{ backfaceVisibility: "hidden", transform: spread ? "rotateY(180deg)" : undefined }}
+                />
+              </motion.div>
+            ) : null}
+
+            {spread ? (
+              <div aria-hidden="true" className="book-spine pointer-events-none absolute inset-y-0 left-1/2 z-30" />
+            ) : null}
+
+            <ChapterCorners chapter={chapter} spread={spread} />
+          </div>
+
+          {/* Thumb index: a tab per chapter on the fore-edge. */}
+          {spread ? (
+            <nav aria-label={t.ui.contents} className="absolute top-[8%] -right-[2.4rem] z-40 flex flex-col gap-2">
+              {NAV_LINKS.map((l) => {
+                const here = chapter === l.chapter;
+                const at = (ANCHORS[l.chapter] ?? 0) + 1;
+                return (
+                  <button
+                    key={l.chapter}
+                    type="button"
+                    onClick={() => goToPage(ANCHORS[l.chapter] ?? 0)}
+                    title={t.chapters[l.chapter].label}
+                    aria-label={`${t.chapters[l.chapter].label} — ${fmt(t.ui.page, { n: localDigits(at, lang) })}`}
+                    aria-current={here ? "true" : undefined}
+                    className={`book-tab group flex h-11 w-10 items-center justify-center rounded-r-md transition-transform ${
+                      here ? "translate-x-1" : "hover:translate-x-1"
+                    }`}
+                  >
+                    <Rune
+                      name={CHAPTER_RUNES[l.chapter]}
+                      className={`h-5 w-3 ${here ? "text-ember-glow rune-glow" : "text-ember/70 group-hover:text-ember-glow"}`}
+                    />
+                  </button>
+                );
+              })}
+            </nav>
+          ) : null}
+        </div>
+      </motion.div>
+
+      {/* ---------------- controls ---------------- */}
+      {!closed ? (
+        <>
+          <div className="pointer-events-none fixed inset-x-0 bottom-0 z-50 flex items-center justify-between px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-6">
+            <button
+              type="button"
+              onClick={prev}
+              disabled={unit <= 0}
+              aria-label={t.ui.prev}
+              className="book-control pointer-events-auto"
+            >
+              ‹
+            </button>
+            {spread ? (
+              <button
+                type="button"
+                onClick={() => goToPage(ANCHORS.contents ?? 0)}
+                className="book-control font-epic pointer-events-auto px-5 text-[0.62rem] tracking-[0.26em] uppercase"
+              >
+                {t.ui.contents}
+              </button>
+            ) : null}
+            <button type="button" onClick={next} aria-label={t.ui.next} className="book-control pointer-events-auto">
+              ›
+            </button>
+          </div>
+
+          {!spread ? (
+            <button
+              type="button"
+              onClick={() => goToPage(ANCHORS.contents ?? 0)}
+              aria-label={t.ui.contents}
+              className="book-control fixed top-[max(0.5rem,env(safe-area-inset-top))] right-3 z-50 text-base"
+            >
+              ☰
+            </button>
           ) : null}
 
-          {spread ? <div aria-hidden="true" className="book-spine pointer-events-none absolute inset-y-0 left-1/2 z-30" /> : null}
-        </div>
-
-        {/* Thumb index: a tab per chapter on the fore-edge. */}
-        {spread ? (
-          <nav aria-label="Chapters" className="absolute top-[8%] -right-[2.4rem] z-40 flex flex-col gap-2">
-            {NAV_LINKS.map((l) => {
-              const rune = l.chapter === "about" ? "isa" : ARTIFACTS[l.chapter].rune;
-              const here = currentChapter === l.chapter;
-              return (
-                <button
-                  key={l.chapter}
-                  type="button"
-                  onClick={() => goToPage(ANCHORS[l.chapter] ?? 0)}
-                  title={l.label}
-                  aria-label={`${l.label} — page ${(ANCHORS[l.chapter] ?? 0) + 1}`}
-                  aria-current={here ? "true" : undefined}
-                  className={`book-tab group flex h-11 w-10 items-center justify-center rounded-r-md transition-transform ${
-                    here ? "translate-x-1" : "hover:translate-x-1"
-                  }`}
-                >
-                  <Rune
-                    name={rune}
-                    className={`h-5 w-3 ${here ? "text-ember-glow rune-glow" : "text-ember/70 group-hover:text-ember-glow"}`}
-                  />
-                </button>
-              );
-            })}
-          </nav>
-        ) : null}
-      </div>
-
-      {/* ---------------- controls ----------------
-          Desktop: under the book. Phone: prev / next in the bottom corners
-          (clear of the centred folio) and Contents as a small top corner. */}
-      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-50 flex items-center justify-between px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-6">
-        <button
-          type="button"
-          onClick={prev}
-          disabled={unit <= 0}
-          aria-label="Previous page"
-          className="book-control pointer-events-auto"
-        >
-          ‹
-        </button>
-        {spread ? (
-          <button
-            type="button"
-            onClick={() => goToPage(ANCHORS.contents ?? 0)}
-            className="book-control font-epic pointer-events-auto px-5 text-[0.62rem] tracking-[0.26em] uppercase"
-          >
-            Contents
-          </button>
-        ) : null}
-        <button
-          type="button"
-          onClick={next}
-          disabled={unit >= lastUnit}
-          aria-label="Next page"
-          className="book-control pointer-events-auto"
-        >
-          ›
-        </button>
-      </div>
-
-      {!spread ? (
-        <button
-          type="button"
-          onClick={() => goToPage(ANCHORS.contents ?? 0)}
-          aria-label="Contents"
-          className="book-control fixed top-[max(0.5rem,env(safe-area-inset-top))] right-3 z-50 text-base"
-        >
-          ☰
-        </button>
+          {spread && !turned ? (
+            <p
+              aria-hidden="true"
+              className="font-epic text-ember/70 ember-breathe pointer-events-none fixed inset-x-0 top-4 z-50 text-center text-[0.55rem] tracking-[0.3em] uppercase"
+            >
+              {t.ui.hint}
+            </p>
+          ) : null}
+        </>
       ) : null}
 
-      {spread && !turned ? (
-        <p
-          aria-hidden="true"
-          className="font-epic text-ember/70 ember-breathe pointer-events-none fixed inset-x-0 top-4 z-50 text-center text-[0.55rem] tracking-[0.3em] uppercase"
-        >
-          Swipe · scroll · or tap the edge to turn
-        </p>
-      ) : null}
+      {closed ? <EndScene onReadAgain={() => reopen(0)} onLastPage={() => reopen(N - 1)} /> : null}
 
       <p aria-live="polite" className="sr-only">
-        {turn ? "" : `Page ${page + 1} of ${N}`}
+        {turn || closed ? "" : fmt(t.ui.pageOf, { n: localDigits(page + 1, lang), total: localDigits(N, lang) })}
       </p>
     </div>
   );

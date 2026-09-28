@@ -41,6 +41,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { motion, useAnimate, useReducedMotion } from "motion/react";
 
+import Candles from "@/components/book/Candles";
+import { setLang, useDict, useLang } from "@/i18n/language";
+import { LANGS } from "@/i18n/types";
+
+/** Each language names itself, whichever is selected. */
+const LANG_NAMES = { en: "English", my: "မြန်မာ" } as const;
+
 /** Keep in sync with BOOK_SEEN_SCRIPT in src/app/layout.tsx. */
 const BOOK_STORAGE_KEY = "mtn:book";
 
@@ -141,6 +148,8 @@ function CoverSigil() {
 
 export default function BookIntro() {
   const [scope, animate] = useAnimate<HTMLDivElement>();
+  const t = useDict();
+  const lang = useLang();
   const reduceMotion = useReducedMotion() ?? false;
   const [phase, setPhase] = useState<Phase>("closed");
 
@@ -238,11 +247,14 @@ export default function BookIntro() {
   return (
     <div
       ref={scope}
-      className="book-intro bg-void fixed inset-0 z-[100] overflow-hidden"
+      className="book-intro desk-wood fixed inset-0 z-[100] overflow-hidden"
       role="dialog"
       aria-modal="true"
-      aria-label="A Mastery Journey of Myo Thant — a closed book"
+      aria-label={t.intro.dialog}
+      lang={lang}
     >
+      {/* The pool of candlelight on the desk, breathing with the flames. */}
+      <div aria-hidden="true" data-atmos className="candle-pool pointer-events-none absolute inset-0" />
       {/* One shared gold gradient for every SVG ornament on the page. */}
       <svg aria-hidden="true" className="absolute h-0 w-0">
         <defs>
@@ -279,15 +291,20 @@ export default function BookIntro() {
         ))}
       </div>
 
-      {/* ---------------- THE BOOK ---------------- */}
+      {/* ---------------- THE BOOK, LYING ON THE DESK ----------------
+          The lower part of the screen belongs to the candles and the hint, so
+          the book is centred in what is left. */}
       <div
-        className="absolute inset-0 flex items-center justify-center"
+        className="absolute inset-x-0 top-0 bottom-[calc(7rem+12dvh)] flex items-center justify-center"
         style={{ perspective: "1800px" }}
       >
-        <div
-          className={`relative ${phase === "closed" ? "book-float" : ""}`}
-          style={{ transformStyle: "preserve-3d" }}
-        >
+        <div className="relative" style={{ transformStyle: "preserve-3d" }}>
+          {/* Contact shadow: the book resting on the wood. */}
+          <div
+            aria-hidden="true"
+            data-atmos
+            className="book-contact-shadow pointer-events-none absolute inset-x-[-8%] bottom-[-7%] h-[16%] rounded-[50%]"
+          />
           <motion.div
             data-book
             className="pointer-events-none relative aspect-[5/7] w-[clamp(14rem,58vw,21rem)]"
@@ -390,14 +407,14 @@ export default function BookIntro() {
                 initial={{ opacity: 0 }}
                 className="font-script mt-[8%] text-center text-[clamp(0.95rem,3.4vw,1.25rem)] leading-snug text-[#3b1d0c] italic"
               >
-                Here begins the journey.
+                {t.intro.firstPage}
               </motion.p>
               <motion.p
                 data-page-text
                 initial={{ opacity: 0 }}
                 className="font-epic mt-2 text-center text-[0.55rem] tracking-[0.3em] text-[#6b4a2a] uppercase"
               >
-                Folio I
+                {t.intro.firstFolio}
               </motion.p>
             </div>
 
@@ -424,22 +441,23 @@ export default function BookIntro() {
                 <Corner className="right-[5%] bottom-[5%] rotate-180" />
                 <Corner className="bottom-[5%] left-[5%] -rotate-90" />
 
-                <div className="absolute inset-x-0 top-[13%] flex flex-col items-center px-[12%] text-center">
-                  <p className="font-epic book-gold-text text-[clamp(0.55rem,1.9vw,0.72rem)] tracking-[0.34em] uppercase">
-                    A Mastery Journey
+                {/* The title, and right under it the language of the book. */}
+                <div className="absolute inset-x-0 top-[11%] flex flex-col items-center px-[12%] text-center">
+                  <p className="font-epic book-gold-text text-[clamp(0.55rem,1.9vw,0.72rem)] leading-relaxed tracking-[0.34em] uppercase">
+                    {t.intro.titleLines[0]}
+                  </p>
+                  <p className="font-script book-gold-text mt-1 text-[clamp(1.1rem,4.2vw,1.55rem)] leading-tight italic">
+                    {t.intro.titleLines[1]}
                   </p>
                   <span className="mt-2 h-px w-1/3 bg-[linear-gradient(90deg,transparent,#c9a24a,transparent)]" />
                 </div>
 
-                <div className="book-sigil-glow absolute top-1/2 left-1/2 w-[58%] -translate-x-1/2 -translate-y-1/2">
+                <div className="book-sigil-glow absolute top-[64%] left-1/2 w-[46%] -translate-x-1/2 -translate-y-1/2">
                   <CoverSigil />
                 </div>
 
-                <div className="absolute inset-x-0 bottom-[13%] flex flex-col items-center px-[10%] text-center">
-                  <span className="mb-2 h-px w-1/3 bg-[linear-gradient(90deg,transparent,#c9a24a,transparent)]" />
-                  <p className="font-script book-gold-text text-[clamp(1.1rem,4.2vw,1.55rem)] leading-none italic">
-                    of Myo Thant
-                  </p>
+                <div className="absolute inset-x-0 bottom-[10%] flex justify-center">
+                  <span className="h-px w-1/3 bg-[linear-gradient(90deg,transparent,#c9a24a,transparent)]" />
                 </div>
 
                 {/* Sheen that slides across the leather */}
@@ -473,19 +491,55 @@ export default function BookIntro() {
           </motion.div>
 
           {/* The actual control. A flat, invisible button over the book so
-              focus, taps and screen readers never deal with 3D transforms.
-              Inside a preserve-3d parent the browser depth-sorts by z, not
-              z-index, so it is lifted in front of the cover explicitly — and
+              focus, taps and screen readers never deal with 3D transforms;
               the book itself ignores the pointer. */}
           <button
-            style={{ transform: "translateZ(120px)" }}
             type="button"
             onClick={() => void open()}
             disabled={phase !== "closed"}
-            aria-label="Open the book and enter"
+            aria-label={t.intro.open}
             className="absolute inset-0 z-10 cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-offset-8 focus-visible:outline-[#c9a24a]"
           />
+
         </div>
+      </div>
+
+      {/* ---------------- LANGUAGE, on the cover ---------------- */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 bottom-[calc(7rem+12dvh)] z-20 flex items-center justify-center">
+        <div className="relative aspect-[5/7] w-[clamp(14rem,58vw,21rem)]">
+          {/* The language of the book, set just under the title on the
+              cover. It lives in this separate FLAT layer, a twin of the book's
+              box, rather than inside the 3D book: inside, the browser paints
+              it behind the tilted cover and hit-tests it inconsistently.
+              Here it simply sits on top. It fades with the hint as the book
+              opens. */}
+          <div
+            data-hint
+            role="group"
+            aria-label={t.ui.language}
+            className="pointer-events-auto absolute top-[25%] left-1/2 flex -translate-x-1/2 gap-[2px] rounded-full bg-black/40 p-[2px] ring-1 ring-[#c9a24a]/55"
+          >
+            {LANGS.map((l) => (
+              <button
+                key={l}
+                type="button"
+                lang={l}
+                aria-pressed={lang === l}
+                onClick={() => setLang(l)}
+                className={`rounded-full px-[0.7rem] py-[0.28rem] text-[clamp(0.55rem,1.8vw,0.68rem)] whitespace-nowrap transition-colors ${
+                  lang === l ? "bg-[#c9a24a] text-[#2a1208]" : "text-[#e8dcc2]/75 hover:text-[#f6e2a4]"
+                } ${l === "en" ? "font-epic tracking-[0.18em] uppercase" : "font-myanmar"}`}
+              >
+                {LANG_NAMES[l]}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* ---------------- CANDLES, in front of the book ---------------- */}
+      <div data-atmos className="pointer-events-none absolute inset-x-0 bottom-[calc(6.2rem+env(safe-area-inset-bottom))] flex justify-center">
+        <Candles className="h-[14dvh] w-[min(50vw,16rem)]" />
       </div>
 
       {/* ---------------- HINT + SKIP ---------------- */}
@@ -494,7 +548,7 @@ export default function BookIntro() {
         className="absolute inset-x-0 bottom-[max(2.5rem,env(safe-area-inset-bottom))] flex flex-col items-center gap-4 px-6 text-center"
       >
         <p className="font-epic text-ember text-glow-ember ember-breathe text-[0.62rem] tracking-[0.34em] uppercase">
-          Touch the seal to open the book
+          {t.intro.touchSeal}
         </p>
         <button
           type="button"
@@ -507,7 +561,7 @@ export default function BookIntro() {
           }}
           className="font-sans text-[0.6rem] tracking-[0.24em] text-[#e8dcc2]/40 uppercase transition-colors hover:text-[#e8dcc2]/80"
         >
-          Enter without opening
+          {t.intro.skip}
         </button>
       </div>
 

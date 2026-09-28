@@ -68,14 +68,17 @@ function CornerRune({ className }: { className: string }) {
 
 export default function PageFrame({
   side,
-  number,
+  folio,
+  pageLabel,
   head,
   bleed = false,
   children,
 }: {
   side: PageSide;
-  /** 1-based page number, printed as the folio. */
-  number: number;
+  /** The folio as printed — Roman numerals, or Myanmar digits. */
+  folio: string;
+  /** "Page 12" in the reader's language, for screen readers. */
+  pageLabel: string;
   /** Running head — usually the chapter name. Omitted on title pages. */
   head?: string;
   /** Full-bleed plate: the content fills the page under the border. */
@@ -127,10 +130,10 @@ export default function PageFrame({
       ) : null}
 
       <p
-        aria-label={`Page ${number}`}
+        aria-label={pageLabel}
         className="font-epic text-ember text-glow-ember pointer-events-none absolute inset-x-0 bottom-[5.2cqmin] text-center text-[clamp(0.6rem,2cqmin,0.8rem)] tracking-[0.2em]"
       >
-        · {toRoman(number)} ·
+        · {folio} ·
       </p>
     </div>
   );

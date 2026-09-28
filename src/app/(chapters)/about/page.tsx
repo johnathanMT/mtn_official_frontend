@@ -5,11 +5,11 @@ import { getChapter } from "@/config/navigation";
 const CHAPTER = getChapter("/about")!;
 
 export const metadata: Metadata = {
-  title: "About me",
+  title: "About the Author",
   description: CHAPTER.blurb,
   alternates: { canonical: "/about" },
   openGraph: {
-    title: "About me | A Mastery Journey of Myo Thant",
+    title: "About the Author | A Mastery Journey of Myo Thant",
     description: CHAPTER.blurb,
     url: "/about",
   },
