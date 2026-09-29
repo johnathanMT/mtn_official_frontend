@@ -35,9 +35,15 @@
  *
  *  CLOSING THE BOOK
  *  ---------------------------------------------------------------------------
- *  Turning past the colophon slams the back board over the last page — the
- *  one RIGID motion in the book, because boards do not bend — the desk
- *  jolts, and EndScene takes over: the book face-down beside a portal.
+ *  Turning past the colophon closes the book the way a real one closes at
+ *  its end: the last leaf and the back board beneath it are one block, so
+ *  they lift TOGETHER at the fore-edge (the right), hinge on the spine and
+ *  fall over onto the pages on the left — the one RIGID motion in the book,
+ *  because boards do not bend. Past the vertical the leaf's face hides and
+ *  the outside of the back board takes over. On a phone, whose single page
+ *  has its spine at the screen's left edge, the book slides right and draws
+ *  back as it closes so the board lands in view. The desk jolts, and
+ *  EndScene takes over: the book lying back-board up beside a portal.
  *
  *  INPUT — all of it ends in the same turn:
  *    wheel / trackpad   one turn per gesture (inertia ignored)
@@ -123,6 +129,16 @@ const FLICK_PX_PER_MS = 0.45;
 const LIFT = 0.22;
 const TURN_SECONDS = 1.05;
 const TURN_EASE = [0.4, 0, 0.2, 1] as const;
+
+/** Closing: lifted with a hand, then gravity — slow off the desk, fast down. */
+const SLAM_SECONDS = 0.85;
+const SLAM_EASE = [0.5, 0.05, 0.85, 0.5] as const;
+/** The back board's overhang around the pages, carried by the lifting leaf
+    (an outer shadow only paints outside the leaf, never over it). */
+const RIM = "0.9rem";
+const LEATHER = "#2e140b";
+const SPREAD_RIM = [`${RIM} 0 0 ${LEATHER}`, `0 ${RIM} 0 ${LEATHER}`, `0 -${RIM} 0 ${LEATHER}`, `${RIM} ${RIM} 0 ${LEATHER}`, `${RIM} -${RIM} 0 ${LEATHER}`].join(", ");
+const SINGLE_RIM = "0 0 0 3px #1c0c06";
 
 /** First page (0-based) of every jump target. */
 const ANCHORS = PAGES.reduce(
@@ -475,6 +491,7 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
   const [closed, setClosed] = useState(false);
   const busy = useRef(false);
   const stageRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const slots = useRef(new Map<number, HTMLElement>());
   const shadowRef = useRef<HTMLDivElement>(null);
   const paperBackRef = useRef<HTMLDivElement>(null);
@@ -494,8 +511,8 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
   /* The corner's position, in the turning page's coordinates. */
   const px = useMotionValue(0);
   const py = useMotionValue(0);
-  /* The slam's angle. On a spread the colophon itself rides the board over,
-     so the reader sees the last page swing shut, not a stand-in. */
+  /* The slam's angle. The colophon itself rides the board over, so the
+     reader sees the last page swing shut, not a stand-in. */
   const slamRot = useMotionValue(0);
 
   /* ---------------- drawing ---------------- */
@@ -645,10 +662,10 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
   /* ---------------- closing the book ---------------- */
 
   const onSlammed = useCallback(async () => {
-    /* The thud: the desk jolts and settles. */
+    /* The thud: the board lands on the left, the desk jolts and settles. */
     await deskControls.start({
-      x: [0, -7, 6, -4, 2, 0],
-      y: [0, 3, -2, 1, 0, 0],
+      x: [0, -6, 4, -2, 1, 0],
+      y: [0, 5, -3, 1.5, 0, 0],
       transition: { duration: 0.42, ease: "easeOut" },
     });
     setClosing(false);
@@ -664,24 +681,44 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
     }
     busy.current = true;
     setClosing(true);
+    /* The last page is on the right (a spread's recto, or a phone's lone
+       page): hinge on its spine edge, the left. rotateY runs 0 → −180, so
+       the fore-edge rises toward the reader and comes down on the left. */
     const lastPage = slots.current.get(N - 1);
-    const off = slamRot.on("change", (r) => {
-      if (!spread || !lastPage) return;
+    if (lastPage) {
       lastPage.style.transformOrigin = "left center";
       lastPage.style.backfaceVisibility = "hidden";
-      lastPage.style.transform = `rotateY(${r}deg)`;
+      lastPage.style.boxShadow = spread ? SPREAD_RIM : SINGLE_RIM;
+    }
+    const off = slamRot.on("change", (r) => {
+      if (lastPage) lastPage.style.transform = `rotateY(${r}deg)`;
     });
-    slamRot.jump(spread ? 0 : -100);
-    void animate(slamRot, spread ? -180 : 0, { duration: 0.55, ease: [0.55, 0, 0.9, 0.6] }).then(() => {
+    slamRot.jump(0);
+    const body = bodyRef.current;
+    void Promise.all([
+      animate(slamRot, -180, { duration: SLAM_SECONDS, ease: SLAM_EASE }),
+      /* Phone: slide the spine toward the middle and draw back, so the
+         board lands on screen. */
+      !spread && body
+        ? animate(body, { x: ["0%", "62%"], scale: [1, 0.62] }, { duration: SLAM_SECONDS, ease: "easeInOut" })
+        : null,
+    ]).then(() => {
       off();
-      clearFold(lastPage ?? null);
-      if (lastPage) lastPage.style.backfaceVisibility = "";
+      /* The leaf stays turned over through the thud and while the book is
+         shut (reopen lays it flat again), or it would pop back on the right. */
       void onSlammed();
     });
   }, [closed, onSlammed, reduceMotion, slamRot, spread]);
 
 
   const reopen = useCallback((at: number) => {
+    if (bodyRef.current) bodyRef.current.style.transform = "";
+    const lastPage = slots.current.get(N - 1) ?? null;
+    clearFold(lastPage);
+    if (lastPage) {
+      lastPage.style.backfaceVisibility = "";
+      lastPage.style.boxShadow = "";
+    }
     setClosed(false);
     setPage(at);
   }, []);
@@ -886,6 +923,9 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
   const leftPage = turn ? 2 * turn.a - 1 : 2 * unit - 1;
   const rightPage = turn ? 2 * turn.b : 2 * unit;
   const chapter = closed ? null : chapterOf(page);
+  /* The light on the paper lies flat on the stage: while the book closes it
+     must not hang in the air where the lifted leaf used to be. */
+  const overlayStyle: CSSProperties | undefined = closing ? (spread ? { right: "50%" } : { display: "none" }) : undefined;
   const setSlot = (i: number) => (el: HTMLElement | null) => {
     if (el) slots.current.set(i, el);
     else slots.current.delete(i);
@@ -910,8 +950,9 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
         className={`pointer-events-none relative z-10 flex h-full w-full justify-center ${spread ? "items-center" : "items-start pt-3"}`}
       >
         <div
+          ref={bodyRef}
           data-desk-caster="book"
-          className={`book-body pointer-events-auto relative ${spread ? "book-board" : "book-board-single"}`}
+          className={`book-body pointer-events-auto relative ${spread ? "book-board" : "book-board-single"} ${closing ? "is-closing" : ""}`}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={endDrag}
@@ -919,11 +960,28 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
           onClickCapture={onClickCapture}
           style={{ touchAction: "pinch-zoom", visibility: closed ? "hidden" : undefined }}
         >
+          {/* Closing: the front half of the leather stays on the desk; the
+              back half has lifted away with the last leaf. */}
+          {closing && spread ? (
+            <div aria-hidden="true" className="book-board-half pointer-events-none absolute inset-y-0 left-0 w-1/2" />
+          ) : null}
+          {/* Phone: a sliver of the facing page, curving into the gutter. */}
+          {!spread ? (
+            <div aria-hidden="true" className="book-facing-sliver pointer-events-none absolute inset-y-0 left-0 w-[var(--sliver)]" />
+          ) : null}
           <div
             ref={stageRef}
             className={`relative ${spread ? "book-stage-spread" : "book-stage-single"}`}
-            style={{ perspective: "2600px" }}
+            /* On a phone the spine is the stage's left edge: look along it. */
+            style={{ perspective: "2600px", perspectiveOrigin: spread ? undefined : "0% 50%" }}
           >
+            {/* Phone, closing: the facing page the board comes down on,
+                revealed as the book slides over. */}
+            {closing && !spread ? (
+              <div aria-hidden="true" className="book-page page-left absolute inset-y-0 right-full w-full" style={{ zIndex: 5 }}>
+                <div className="page-gutter pointer-events-none absolute inset-y-0" />
+              </div>
+            ) : null}
             {spread && leftPage < 0 ? (
               <div aria-hidden="true" className="book-endpaper absolute inset-y-0 left-0 w-1/2" />
             ) : null}
@@ -969,48 +1027,53 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
               </div>
             ) : null}
 
-            {/* The slam: the back board swings over the last page. Rigid —
+            {/* The slam: the outside of the back board, hinged on the spine and
+                turning with the last leaf. It faces away until the swing
+                passes the vertical, then takes over from the leaf. Rigid —
                 boards do not bend. */}
             {closing ? (
               <motion.div
                 aria-hidden="true"
-                className="absolute top-0 h-full"
+                className="absolute"
                 style={{
                   left: spread ? "50%" : 0,
-                  width: spread ? "50%" : "100%",
+                  top: spread ? `-${RIM}` : 0,
+                  bottom: spread ? `-${RIM}` : 0,
+                  width: spread ? `calc(50% + ${RIM})` : "100%",
                   zIndex: 40,
                   transformOrigin: "left center",
                   transformStyle: "preserve-3d",
                   rotateY: slamRot,
                 }}
               >
-                {/* The outside of the back board: faces away until the slam
-                    passes the vertical (spread), or swings in from the
-                    spine (phone). */}
+                {/* Mirrored by rotateY(180deg): its rounded corners are the
+                    fore-edge, which lands on the far left. */}
                 <div
-                  className="book-leather absolute inset-0 rounded-r-md"
-                  style={{ backfaceVisibility: "hidden", transform: spread ? "rotateY(180deg)" : undefined }}
+                  className="book-leather absolute inset-0 rounded-l-md"
+                  style={{ backfaceVisibility: "hidden", transform: "rotateY(180deg)" }}
                 />
               </motion.div>
             ) : null}
 
             {spread ? (
               <div aria-hidden="true" className="book-spine pointer-events-none absolute inset-y-0 left-1/2 z-30" />
-            ) : null}
+            ) : (
+              <div aria-hidden="true" className="book-spine-single pointer-events-none absolute inset-y-0 left-0 z-30" />
+            )}
 
             {/* Candlelight on the paper: warm from the candles' corners,
                 falling away into the dark — its strength follows the same
                 flicker as the WebGL flames (registerLightOverlay). */}
-            <div aria-hidden="true" className="book-room-dark pointer-events-none absolute inset-0 z-[33]" />
+            <div aria-hidden="true" className="book-room-dark pointer-events-none absolute inset-0 z-[33]" style={overlayStyle} />
             {/* The room as the lamps are turned down: opacity from DeskScene. */}
-            <div ref={darkRef} aria-hidden="true" className="pointer-events-none absolute inset-0 z-[33] bg-black opacity-0" />
-            <div ref={lightRef} aria-hidden="true" className="book-candlelight pointer-events-none absolute inset-0 z-[34]" />
+            <div ref={darkRef} aria-hidden="true" className="pointer-events-none absolute inset-0 z-[33] bg-black opacity-0" style={overlayStyle} />
+            <div ref={lightRef} aria-hidden="true" className="book-candlelight pointer-events-none absolute inset-0 z-[34]" style={overlayStyle} />
 
             <ChapterCorners chapter={chapter} spread={spread} />
           </div>
 
           {/* Thumb index: a tab per chapter on the fore-edge. */}
-          {spread ? (
+          {spread && !closing ? (
             <nav aria-label={t.ui.contents} className="absolute top-[8%] -right-[2.4rem] z-40 flex flex-col gap-2">
               {NAV_LINKS.map((l) => {
                 const here = chapter === l.chapter;

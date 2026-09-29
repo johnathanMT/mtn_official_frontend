@@ -41,6 +41,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { motion, useAnimate, useReducedMotion } from "motion/react";
 
+import Vegvisir from "@/components/mystic/Vegvisir";
 import { setLang, useDict, useLang } from "@/i18n/language";
 import { LANGS } from "@/i18n/types";
 
@@ -99,43 +100,6 @@ function Corner({ className }: { className: string }) {
         <path d="M26 4 Q26 18 12 18" />
         <circle cx="16" cy="16" r="3" />
         <path d="M22 22 L30 30" opacity="0.7" />
-      </g>
-    </svg>
-  );
-}
-
-/** The cover's central seal-sigil: circles, a star of two squares, runes. */
-function CoverSigil() {
-  const ticks = Array.from({ length: 24 }, (_, i) => i * 15);
-  return (
-    <svg viewBox="0 0 200 200" aria-hidden="true" className="h-full w-full">
-      <g fill="none" stroke="url(#book-gold)">
-        <circle cx="100" cy="100" r="92" strokeWidth="1.4" />
-        <circle cx="100" cy="100" r="84" strokeWidth="0.6" opacity="0.7" />
-        {ticks.map((deg) => (
-          <line
-            key={deg}
-            x1="100"
-            y1="10"
-            x2="100"
-            y2={deg % 45 === 0 ? 22 : 16}
-            strokeWidth={deg % 45 === 0 ? 1.4 : 0.7}
-            transform={`rotate(${deg} 100 100)`}
-          />
-        ))}
-        <rect x="45" y="45" width="110" height="110" strokeWidth="1" />
-        <rect
-          x="45"
-          y="45"
-          width="110"
-          height="110"
-          strokeWidth="1"
-          transform="rotate(45 100 100)"
-        />
-        <circle cx="100" cy="100" r="40" strokeWidth="1.2" />
-        {/* An eye in a crescent — the watcher of the journal. */}
-        <path d="M70 100 Q100 76 130 100 Q100 124 70 100 Z" strokeWidth="1.3" />
-        <circle cx="100" cy="100" r="8" fill="url(#book-gold)" stroke="none" />
       </g>
     </svg>
   );
@@ -366,39 +330,8 @@ export default function BookIntro() {
               className="book-parchment absolute inset-y-[1.5%] right-[1.5%] left-0 flex flex-col items-center justify-center overflow-hidden rounded-r-sm px-[10%]"
               style={{ transform: `translateZ(${T / 2 - 1}px)` }}
             >
-              <svg viewBox="0 0 120 120" aria-hidden="true" className="w-[46%]">
-                <g
-                  fill="none"
-                  stroke="#4a2410"
-                  strokeWidth="1.3"
-                  strokeLinecap="round"
-                >
-                  <motion.circle
-                    data-ink
-                    cx="60"
-                    cy="60"
-                    r="52"
-                    initial={{ pathLength: 0, opacity: 0 }}
-                  />
-                  <motion.path
-                    data-ink
-                    d="M60 12 L101 84 L19 84 Z"
-                    initial={{ pathLength: 0, opacity: 0 }}
-                  />
-                  <motion.path
-                    data-ink
-                    d="M60 108 L19 36 L101 36 Z"
-                    initial={{ pathLength: 0, opacity: 0 }}
-                  />
-                  <motion.circle
-                    data-ink
-                    cx="60"
-                    cy="60"
-                    r="14"
-                    initial={{ pathLength: 0, opacity: 0 }}
-                  />
-                </g>
-              </svg>
+              {/* The Vegvísir, inked onto the first page stave by stave. */}
+              <Vegvisir variant="ink" drawOn strokeWidth={2.2} className="w-[50%] text-[#4a2410]" />
               <motion.p
                 data-page-text
                 initial={{ opacity: 0 }}
@@ -455,8 +388,9 @@ export default function BookIntro() {
                   <span className="mt-2 h-px w-1/3 bg-[linear-gradient(90deg,transparent,#c9a24a,transparent)]" />
                 </div>
 
-                <div className="book-sigil-glow absolute top-[64%] left-1/2 w-[46%] -translate-x-1/2 -translate-y-1/2">
-                  <CoverSigil />
+                {/* The Vegvísir, struck in gold leaf and glowing. */}
+                <div className="book-sigil-glow absolute top-[64%] left-1/2 w-[52%] -translate-x-1/2 -translate-y-1/2">
+                  <Vegvisir variant="gold" className="h-full w-full" />
                 </div>
 
                 <div className="absolute inset-x-0 bottom-[10%] flex justify-center">
@@ -480,15 +414,52 @@ export default function BookIntro() {
                 </p>
               </div>
 
-              {/* The seal on the fore-edge — what you touch to open */}
+              {/* The seal on the fore-edge — what you touch to open. Ripples
+                  of light spread from it so the reader knows where to touch. */}
               <div
                 data-seal
                 className="book-seal absolute top-1/2 right-[-5%] grid h-[13%] aspect-square -translate-y-1/2 place-items-center rounded-full"
                 style={{ transform: "translateZ(2px)" }}
               >
+                <span aria-hidden="true" className="seal-ripple pointer-events-none absolute inset-0 rounded-full" />
+                <span
+                  aria-hidden="true"
+                  className="seal-ripple pointer-events-none absolute inset-0 rounded-full"
+                  style={{ animationDelay: "1.2s" }}
+                />
                 <span className="font-epic text-[clamp(0.7rem,2.4vw,0.95rem)] text-[#3a1a08]">
                   ᛗ
                 </span>
+              </div>
+
+              {/* A wisp of light beside the fore-edge, pointing at the seal. */}
+              <div
+                data-hint
+                aria-hidden="true"
+                className="seal-pointer pointer-events-none absolute top-1/2 right-[-34%] w-[24%] -translate-y-1/2"
+                style={{ transform: "translateZ(3px)" }}
+              >
+                <svg viewBox="0 0 80 40" className="seal-pointer-nudge block w-full overflow-visible">
+                  <defs>
+                    {/* userSpaceOnUse: a straight line has no height, and a
+                        bounding-box gradient on it would not paint. */}
+                    <linearGradient id="seal-wisp" gradientUnits="userSpaceOnUse" x1="78" y1="20" x2="10" y2="20">
+                      <stop offset="0%" stopColor="#f6e2a4" stopOpacity="0" />
+                      <stop offset="55%" stopColor="#f6e2a4" stopOpacity="0.55" />
+                      <stop offset="100%" stopColor="#fff4d6" />
+                    </linearGradient>
+                  </defs>
+                  <path d="M78 20 H14" stroke="url(#seal-wisp)" strokeWidth="2.4" strokeLinecap="round" />
+                  <path
+                    d="M24 8 L8 20 L24 32"
+                    fill="none"
+                    stroke="#fff4d6"
+                    strokeWidth="3"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <circle cx="8" cy="20" r="2.2" fill="#fff8e6" />
+                </svg>
               </div>
             </motion.div>
           </motion.div>

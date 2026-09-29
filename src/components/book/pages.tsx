@@ -26,6 +26,7 @@ import { useState, type ReactNode } from "react";
 import { motion, useReducedMotion } from "motion/react";
 
 import Rune from "@/components/mystic/Rune";
+import Vegvisir from "@/components/mystic/Vegvisir";
 import { useAutoplayReel } from "@/hooks/useAutoplayReel";
 import {
   CHAPTER_RUNES,
@@ -330,17 +331,7 @@ export const PAGES: readonly PageDef[] = [
     render: ({ t }) => (
       <div className="flex h-full flex-col items-center justify-center text-center">
         <p className={EYEBROW}>{t.title.eyebrow}</p>
-        <svg viewBox="0 0 120 120" aria-hidden="true" className="text-ember rune-glow mt-[5cqmin] w-[30cqmin]">
-          <g fill="none" stroke="currentColor" strokeWidth="1">
-            <circle cx="60" cy="60" r="56" />
-            <circle cx="60" cy="60" r="50" opacity="0.5" />
-            <path d="M60 8 L105 86 L15 86 Z" />
-            <path d="M60 112 L15 34 L105 34 Z" />
-            <circle cx="60" cy="60" r="16" />
-            <path d="M44 60 Q60 48 76 60 Q60 72 44 60 Z" />
-            <circle cx="60" cy="60" r="3.5" fill="currentColor" />
-          </g>
-        </svg>
+        <Vegvisir variant="gold" className="mt-[5cqmin] w-[32cqmin]" />
         <h1 className="font-epic text-parchment mt-[6cqmin] text-[clamp(1.4rem,6.6cqmin,2.9rem)] leading-[1.2] tracking-[0.08em]">
           {t.intro.titleLines[0]}
         </h1>

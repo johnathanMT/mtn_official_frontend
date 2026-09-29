@@ -50,6 +50,7 @@ export const en = {
     portal: "Enter the Developer Website",
     portalSub: "myothant.dev · opens in a new tab",
     gateHint: "Touch the stone gate to pass through · the scraps of paper to read on",
+    summoning: "Summoning the gate…",
   },
 
   chapters: {

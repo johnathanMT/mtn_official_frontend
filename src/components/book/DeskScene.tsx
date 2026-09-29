@@ -71,7 +71,9 @@ import {
   type Texture,
 } from "three";
 
+import { setPortalReady } from "@/components/book/portalStore";
 import { RUNES } from "@/components/mystic/Rune";
+import { VEGVISIR_PATHS } from "@/components/mystic/Vegvisir";
 import { DEVELOPER_PORTAL, type ChapterId } from "@/config/navigation";
 import { useDict, useLang } from "@/i18n/language";
 
@@ -345,7 +347,7 @@ function Desk({ ppm, big }: { ppm: number; big: boolean }) {
         roughnessMap-repeat={repeat}
         roughness={0.9}
         metalness={0}
-        color="#6f5a48"
+        color="#7c6450"
       />
     </mesh>
   );
@@ -478,8 +480,9 @@ function Lamp({
   const u = ppm * PROP_SCALE * scale;
   /* The flame sits in the globe, above the fuel tank. */
   const flameZ = 0.115 * u;
-  /* Tuned so the desk is warmly lit within ~25 cm and dark by ~60 cm. */
-  const base = 0.06 * ppm * ppm * Math.max(scale, 0.35);
+  /* Tuned so the desk is warmly lit within ~30 cm and dark by ~70 cm —
+     enough to read the grain, the props and the cover's tooling. */
+  const base = 0.078 * ppm * ppm * Math.max(scale, 0.35);
 
   /* Each lamp owns its glass material, so its globe can glow on its own. */
   const { object, glass } = useMemo(() => {
@@ -755,7 +758,10 @@ function useRise(delay: number, seconds = 1.3) {
   return group;
 }
 
-/** The book, shut: a leather slab with page edges and a gold-tooled back. */
+/** The book, shut at its end: the back board swung over to the left, so it
+    lies back-board up with its spine on the RIGHT and the fore-edge on the
+    left. A leather slab with page edges, raised bands on the spine and the
+    Vegvísir tooled in gold on the board. */
 function ClosedBook({ x, y, m }: { x: number; y: number; m: number }) {
   const [leather, leatherNormal] = useTexture(["/textures/v1/leather_1k.jpg", "/textures/v1/leather_nor_gl_1k.jpg"]);
   const W = 0.215 * m;
@@ -772,19 +778,25 @@ function ClosedBook({ x, y, m }: { x: number; y: number; m: number }) {
     g.strokeRect(30, 30, 452, 656);
     g.lineWidth = 1.5;
     g.strokeRect(44, 44, 424, 628);
-    g.lineWidth = 3;
-    g.beginPath();
-    g.arc(256, 358, 90, 0, Math.PI * 2);
-    g.moveTo(316, 358);
-    g.arc(256, 358, 60, 0, Math.PI * 2);
-    g.moveTo(186, 358);
-    g.quadraticCurveTo(256, 300, 326, 358);
-    g.quadraticCurveTo(256, 416, 186, 358);
-    g.stroke();
-    g.fillStyle = "#d9b45a";
-    g.beginPath();
-    g.arc(256, 358, 12, 0, Math.PI * 2);
-    g.fill();
+    /* The Vegvísir, from the same path data as the cover's SVG. */
+    const k = 1.35;
+    g.save();
+    g.translate(256 - 100 * k, 358 - 100 * k);
+    g.scale(k, k);
+    g.lineWidth = 3.4;
+    g.lineCap = "round";
+    g.lineJoin = "round";
+    g.shadowColor = "#ffb347";
+    g.shadowBlur = 10;
+    for (const [d, deg] of VEGVISIR_PATHS) {
+      g.save();
+      g.translate(100, 100);
+      g.rotate(MathUtils.degToRad(deg));
+      g.translate(-100, -100);
+      g.stroke(new Path2D(d));
+      g.restore();
+    }
+    g.restore();
     const emblemTex = new CanvasTexture(tooled);
     emblemTex.colorSpace = SRGBColorSpace;
 
@@ -801,11 +813,21 @@ function ClosedBook({ x, y, m }: { x: number; y: number; m: number }) {
 
     const hide = new MeshStandardMaterial({ map: leather, normalMap: leatherNormal, color: "#7a4a30", roughness: 0.62 });
     const pages = new MeshStandardMaterial({ map: edgeTex, color: "#e8d7b0", roughness: 0.9 });
-    /* Box faces: +x fore-edge, −x spine, +y top edge, −y foot, +z back
-       cover (facing up), −z front cover (on the desk). */
+    /* Box faces: +x spine, −x fore-edge, +y head, −y foot, +z back board
+       (facing up), −z front board (on the desk). */
     return {
-      materials: [pages, hide, pages, pages, hide, hide],
-      emblem: new MeshStandardMaterial({ map: emblemTex, transparent: true, metalness: 1, roughness: 0.35, color: "#f0c96a" }),
+      materials: [hide, pages, pages, pages, hide, hide],
+      emblem: new MeshStandardMaterial({
+        map: emblemTex,
+        transparent: true,
+        metalness: 1,
+        roughness: 0.35,
+        color: "#f0c96a",
+        /* The tooling holds a little of its own glow. */
+        emissive: new Color("#ff9a3c"),
+        emissiveMap: emblemTex,
+        emissiveIntensity: 0.4,
+      }),
     };
   }, [leather, leatherNormal]);
 
@@ -817,6 +839,13 @@ function ClosedBook({ x, y, m }: { x: number; y: number; m: number }) {
       <mesh position={[0, 0, D / 2 + 0.3]} material={emblem}>
         <planeGeometry args={[W * 0.92, H * 0.92]} />
       </mesh>
+      {/* Raised bands across the spine. */}
+      {[-0.36, -0.18, 0.18, 0.36].map((f) => (
+        <mesh key={f} position={[W / 2 + 0.0012 * m, f * H, 0]} castShadow>
+          <boxGeometry args={[0.003 * m, 0.007 * m, D * 0.96]} />
+          <meshStandardMaterial color="#8a5a22" metalness={0.8} roughness={0.4} />
+        </mesh>
+      ))}
     </group>
   );
 }
@@ -925,7 +954,11 @@ function StoneArch({ x, y, m, onEnter }: { x: number; y: number; m: number; onEn
     return { blocks: list, voussoirs: wedges, stone: makeStone(1), archStone: makeStone(14) };
   }, [map, normalMap, roughnessMap]);
 
+  /* The HTML ending shows its "summoning" spinner until the gate is out. */
+  useEffect(() => () => setPortalReady(false), []);
+
   useFrame(({ clock }, dt) => {
+    if ((rise.current?.scale.z ?? 0) > 0.5) setPortalReady(true);
     hover.current += (hoverTarget.current - hover.current) * Math.min(1, dt * 6);
     if (portal.current) {
       portal.current.uniforms.uTime!.value = clock.elapsedTime;
@@ -1210,7 +1243,14 @@ function Scene({ mode, chapter, onReadAgain, onLastPage }: SceneProps) {
   const strip = !closed && r.w > size.width * 0.8;
 
   const props: ReactNode[] = [];
-  const add = (key: string, node: ReactNode) => props.push(<Quiet key={key}>{node}</Quiet>);
+  /* Each piece suspends on its own: the gate must not wait on a scrap's
+     font, nor a scrap on the gate's stone. */
+  const add = (key: string, node: ReactNode) =>
+    props.push(
+      <Quiet key={key}>
+        <Suspense fallback={null}>{node}</Suspense>
+      </Quiet>,
+    );
 
   let lamps: { x: number; y: number; scale: number }[];
   /* Largest footprint a prop may have, in px. */
@@ -1328,9 +1368,10 @@ function Scene({ mode, chapter, onReadAgain, onLastPage }: SceneProps) {
       <PauseSync />
       <CameraRig mode={mode} ppm={ppm} portrait={portrait} />
       {closed ? <fog attach="fog" args={["#050302", 0.7 * ppm, 2.2 * ppm]} /> : null}
-      {/* A dark room: almost nothing but the lamps. */}
-      <ambientLight intensity={0.018} color="#8a7a70" />
-      <hemisphereLight args={["#2a2230", "#120a06", 0.025]} />
+      {/* A dark room, but not a black one: a little bounce off the walls
+          keeps the far wood and the book's edges readable. */}
+      <ambientLight intensity={0.045} color="#9a8474" />
+      <hemisphereLight args={["#3a2e3c", "#1c1008", 0.07]} />
       <Suspense fallback={null}>
         <Desk ppm={ppm} big={closed} />
       </Suspense>
@@ -1367,6 +1408,9 @@ export default function DeskScene(props: SceneProps) {
       camera={{ fov: FOV_TOP, position: [0, 0, 2000] }}
       onCreated={({ gl }) => {
         gl.setClearColor("#050302");
+        /* A touch over neutral exposure: the lamps' falloff reaches further
+           before it sinks into the dark. */
+        gl.toneMappingExposure = 1.22;
       }}
     >
       <Scene {...props} />
@@ -1374,7 +1418,20 @@ export default function DeskScene(props: SceneProps) {
   );
 }
 
-/* Warm the cache for the always-present pieces. */
+/* Warm the cache for the always-present pieces — and, once the page is
+   idle, for the ending's stone, leather and paper, so the gate is not held
+   up downloading them when the book is shut. */
 if (typeof window !== "undefined") {
   useGLTF.preload(MODEL("lantern_01"), DRACO);
+  const warm = () =>
+    useTexture.preload([
+      "/textures/v1/stone_diff_1k.jpg",
+      "/textures/v1/stone_nor_gl_1k.jpg",
+      "/textures/v1/stone_rough_1k.jpg",
+      "/textures/v1/leather_1k.jpg",
+      "/textures/v1/leather_nor_gl_1k.jpg",
+      "/textures/v1/paper_1k.jpg",
+    ]);
+  if ("requestIdleCallback" in window) window.requestIdleCallback(warm, { timeout: 6000 });
+  else setTimeout(warm, 3000);
 }
