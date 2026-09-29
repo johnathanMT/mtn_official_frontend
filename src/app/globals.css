@@ -349,8 +349,10 @@ body {
     0 18px 40px -10px rgb(0 0 0 / 0.9);
 }
 
-/* While the closed book is showing, the open one is not there at all. */
-html:not([data-book="open"]):has(.book-intro) :is(.book-body, .book-chrome) {
+/* While the closed book is showing, the open one is not there at all —
+   until the intro's parchment flash covers the screen (data-book-reveal):
+   from then on it is in place underneath, so the light lifts onto it. */
+html:not([data-book="open"]):not([data-book-reveal]):has(.book-intro) :is(.book-body, .book-chrome) {
   visibility: hidden;
 }
 
@@ -892,6 +894,137 @@ html:not([data-book="open"]):has(.book-intro) {
 
 /* The sheen is a band that slides (transform), not a background that
    scrolls (background-position repaints the cover every frame). */
+/* ---------- the language, tooled into the cover ----------
+   Blind-tooled letters (pressed into the leather: dark, lit only on their
+   lower lip) with a gold-leaf twin laid exactly over them. The chosen
+   language's leaf is shown; switching fades the leaf across (opacity only). */
+.cover-lang-btn {
+  display: grid;
+  padding: 0.3rem 0.2rem;
+  border-radius: 2px;
+  cursor: pointer;
+}
+.cover-lang-btn > span {
+  grid-area: 1 / 1;
+}
+.cover-lang-blind {
+  color: rgb(22 8 3 / 0.88);
+  text-shadow:
+    0 1px 0 rgb(255 212 150 / 0.2),
+    0 -1px 0 rgb(0 0 0 / 0.55);
+}
+.cover-lang-gold {
+  background: linear-gradient(180deg, #fff1c4 0%, #e7c267 40%, #b08530 70%, #f0cf7c 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 5px rgb(255 190 90 / 0.55)) drop-shadow(0 1px 0 rgb(0 0 0 / 0.65));
+  opacity: 0;
+  transition: opacity 0.5s ease;
+  will-change: opacity;
+}
+.cover-lang-btn[aria-pressed="true"] .cover-lang-gold {
+  opacity: 1;
+}
+.cover-lang-btn[aria-pressed="false"]:hover .cover-lang-gold {
+  opacity: 0.4;
+}
+.cover-lang-btn:focus-visible {
+  outline: 1px solid rgb(240 201 106 / 0.8);
+  outline-offset: 2px;
+}
+/* A tooled lozenge between the two names. */
+.cover-lang-diamond {
+  width: 5px;
+  height: 5px;
+  transform: rotate(45deg);
+  background: linear-gradient(135deg, #f6e2a4, #9a6d22);
+  box-shadow: 0 0 4px rgb(240 201 106 / 0.5);
+}
+
+/* ---------- the ribbon bookmark (src/components/book/Bookmark.tsx) ---------- */
+.bookmark {
+  top: -0.45rem;
+  cursor: pointer;
+  border-radius: 2px;
+  -webkit-tap-highlight-color: transparent;
+}
+.bookmark-spread {
+  left: calc(50% + 1rem);
+  width: 1.45rem;
+  height: 4.4rem;
+}
+.bookmark-single {
+  left: calc(var(--sliver) + 0.85rem);
+  width: 1.2rem;
+  height: 3rem;
+}
+.bookmark:focus-visible {
+  outline: 1px solid rgb(240 201 106 / 0.85);
+  outline-offset: 3px;
+}
+/* Its shadow on the page (the filter sits on the ribbon, not the moving
+   silk inside a clip, so the tug stays a pure compositor transform). */
+.bookmark-ribbon {
+  display: block;
+  height: 100%;
+  filter: drop-shadow(1px 3px 2px rgb(0 0 0 / 0.55));
+  transition: transform 0.3s ease;
+  will-change: transform;
+}
+@media (hover: hover) {
+  .bookmark:hover .bookmark-ribbon {
+    transform: translateY(3px);
+  }
+}
+/* Woven silk: warp threads, a faint weft, and the sheen of the ribbon's
+   curve; cut in a swallowtail. */
+.bookmark-silk {
+  position: relative;
+  display: block;
+  height: 100%;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% calc(100% - 0.5rem), 0 100%);
+  background:
+    linear-gradient(rgb(0 0 0 / 0.55), transparent 0.9rem),
+    repeating-linear-gradient(90deg, rgb(0 0 0 / 0.22) 0 1px, transparent 1px 2.5px),
+    repeating-linear-gradient(0deg, rgb(255 214 190 / 0.07) 0 1px, transparent 1px 2px),
+    linear-gradient(90deg, #3d060c, #861822 28%, #a8323a 48%, #7c1620 72%, #35050a);
+}
+/* Gold thread bound round the ribbon above the tails. */
+.bookmark-tip {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0.72rem;
+  height: 4px;
+  background:
+    linear-gradient(transparent 1px, rgb(0 0 0 / 0.35) 1px 2px, transparent 2px),
+    linear-gradient(90deg, #6b4a16, #f6e2a4 45%, #c9a24a 60%, #6b4a16);
+}
+/* The other language's first letter, embroidered in gold. */
+.bookmark-glyph {
+  position: absolute;
+  inset-inline: 0;
+  top: 42%;
+  transform: translateY(-50%);
+  text-align: center;
+  font-size: 0.72rem;
+  line-height: 1;
+  background: linear-gradient(180deg, #fff1c4, #e2b85a 55%, #9a6d22);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.bookmark-single .bookmark-glyph {
+  font-size: 0.62rem;
+}
+
+/* The language cross-fade (switchLang): the old ink fades into the new. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 0.45s;
+  animation-timing-function: ease;
+}
+
 .book-sheen {
   overflow: hidden;
 }

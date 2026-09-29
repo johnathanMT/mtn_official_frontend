@@ -42,7 +42,7 @@ import { useCallback, useEffect, useState } from "react";
 import { motion, useAnimate, useReducedMotion } from "motion/react";
 
 import Vegvisir from "@/components/mystic/Vegvisir";
-import { setLang, useDict, useLang } from "@/i18n/language";
+import { switchLang, useDict, useLang } from "@/i18n/language";
 import { LANGS } from "@/i18n/types";
 
 /** Each language names itself, whichever is selected. */
@@ -115,6 +115,10 @@ export default function BookIntro() {
   const lang = useLang();
   const reduceMotion = useReducedMotion() ?? false;
   const [phase, setPhase] = useState<Phase>("closed");
+  /* True once the parchment flash fills the screen: from then on the desk
+     lays itself out around the OPEN book, unseen, so the lamps are already
+     in place when the light lifts. */
+  const [covered, setCovered] = useState(false);
 
   const finish = useCallback(() => {
     try {
@@ -131,6 +135,8 @@ export default function BookIntro() {
     setPhase("opening");
 
     if (reduceMotion) {
+      setCovered(true);
+      document.documentElement.dataset.bookReveal = "1";
       await animate(scope.current, { opacity: 0 }, { duration: 0.5 });
       finish();
       return;
@@ -180,6 +186,12 @@ export default function BookIntro() {
       animate("[data-atmos]", { opacity: 0 }, { duration: 0.6 }),
     ]);
 
+    /* Behind the flash: hand the desk over to the open book and give it a
+       moment (a few frames, even on a phone) to move the lamps. */
+    setCovered(true);
+    document.documentElement.dataset.bookReveal = "1";
+    await new Promise((r) => window.setTimeout(r, 280));
+
     await animate(
       scope.current,
       { opacity: 0 },
@@ -187,6 +199,21 @@ export default function BookIntro() {
     );
     finish();
   }, [animate, finish, phase, reduceMotion, scope]);
+
+  /** Enter without opening: a quick wash of parchment light, the open book
+      and the desk's lamps set in place beneath it, and the light lifts —
+      the same hand-off as the full opening, only brief. */
+  const skip = useCallback(async () => {
+    if (phase !== "closed" || !scope.current) return;
+    setPhase("opening");
+    animate("[data-hint]", { opacity: 0 }, { duration: 0.2 });
+    await animate("[data-flash]", { opacity: 1 }, { duration: 0.28, ease: "easeIn" });
+    setCovered(true);
+    document.documentElement.dataset.bookReveal = "1";
+    await new Promise((r) => window.setTimeout(r, 240));
+    await animate(scope.current, { opacity: 0 }, { duration: 0.6, ease: "easeOut" });
+    finish();
+  }, [animate, finish, phase, scope]);
 
   /* Enter, Space or Escape opens the book from anywhere — without moving
      focus onto it, which would paint a focus ring around a 3D object the
@@ -267,9 +294,9 @@ export default function BookIntro() {
         <div className="relative" style={{ transformStyle: "preserve-3d" }}>
           <motion.div
             data-book
-            data-desk-caster="intro"
+            data-desk-caster={covered ? undefined : "intro"}
             /* The dive scales the book 7×: the desk must not chase it. */
-            data-desk-hold={phase !== "closed" ? "true" : undefined}
+            data-desk-hold={phase !== "closed" && !covered ? "true" : undefined}
             className="pointer-events-none relative aspect-[5/7] w-[clamp(14rem,58vw,21rem)]"
             style={{
               transformStyle: "preserve-3d",
@@ -485,34 +512,48 @@ export default function BookIntro() {
         </div>
       </div>
 
-      {/* ---------------- LANGUAGE, on the cover ---------------- */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 bottom-[7rem] z-20 flex items-center justify-center">
-        <div className="relative aspect-[5/7] w-[clamp(14rem,58vw,21rem)]">
-          {/* The language of the book, set just under the title on the
-              cover. It lives in this separate FLAT layer, a twin of the book's
-              box, rather than inside the 3D book: inside, the browser paints
-              it behind the tilted cover and hit-tests it inconsistently.
-              Here it simply sits on top. It fades with the hint as the book
-              opens. */}
+      {/* ---------------- LANGUAGE, tooled into the cover ----------------
+          The two names are worked into the leather under the title: blind-
+          tooled (pressed, unlit) when not chosen, gold leaf when chosen —
+          choosing one lays the leaf into its letters.
+
+          It lives in a separate layer, a twin of the book's box, rather than
+          inside the 3D book (inside, the browser paints it behind the cover
+          and hit-tests it inconsistently) — but given the SAME perspective,
+          tilt and depth as the cover, so it lies in the leather's plane and
+          not flat on the screen. It fades with the hint as the book opens. */}
+      <div
+        className="pointer-events-none absolute inset-x-0 top-0 bottom-[7rem] z-20 flex items-center justify-center"
+        style={{ perspective: "1800px" }}
+      >
+        <div
+          className="relative aspect-[5/7] w-[clamp(14rem,58vw,21rem)]"
+          style={{ transform: `rotateX(10deg) rotateY(20deg) translateZ(${T / 2 + 1}px)` }}
+        >
           <div
             data-hint
             role="group"
             aria-label={t.ui.language}
-            className={`pointer-events-auto absolute left-1/2 flex ${lang === "my" ? "top-[31%]" : "top-[25%]"} -translate-x-1/2 gap-[2px] rounded-full bg-black/40 p-[2px] ring-1 ring-[#c9a24a]/55`}
+            className={`pointer-events-auto absolute left-1/2 flex ${lang === "my" ? "top-[31%]" : "top-[25%]"} -translate-x-1/2 items-center gap-[0.35rem]`}
           >
-            {LANGS.map((l) => (
-              <button
-                key={l}
-                type="button"
-                lang={l}
-                aria-pressed={lang === l}
-                onClick={() => setLang(l)}
-                className={`rounded-full px-[0.7rem] py-[0.28rem] text-[clamp(0.55rem,1.8vw,0.68rem)] whitespace-nowrap transition-colors ${
-                  lang === l ? "bg-[#c9a24a] text-[#2a1208]" : "text-[#e8dcc2]/75 hover:text-[#f6e2a4]"
-                } ${l === "en" ? "font-epic tracking-[0.18em] uppercase" : "font-myanmar"}`}
-              >
-                {LANG_NAMES[l]}
-              </button>
+            {LANGS.map((l, i) => (
+              <span key={l} className="flex items-center gap-[0.35rem]">
+                {i > 0 ? <span aria-hidden="true" className="cover-lang-diamond" /> : null}
+                <button
+                  type="button"
+                  lang={l}
+                  aria-pressed={lang === l}
+                  onClick={() => switchLang(l)}
+                  className={`cover-lang-btn text-[clamp(0.58rem,1.9vw,0.72rem)] whitespace-nowrap ${
+                    l === "en" ? "font-epic tracking-[0.22em] uppercase" : "font-myanmar"
+                  }`}
+                >
+                  <span className="cover-lang-blind">{LANG_NAMES[l]}</span>
+                  <span aria-hidden="true" className="cover-lang-gold">
+                    {LANG_NAMES[l]}
+                  </span>
+                </button>
+              </span>
             ))}
           </div>
         </div>
@@ -528,13 +569,7 @@ export default function BookIntro() {
         </p>
         <button
           type="button"
-          onClick={() => {
-            if (phase !== "closed") return;
-            setPhase("opening");
-            void animate(scope.current, { opacity: 0 }, { duration: 0.4 }).then(
-              finish,
-            );
-          }}
+          onClick={() => void skip()}
           className="pointer-events-auto font-sans text-[0.6rem] tracking-[0.24em] text-[#e8dcc2]/40 uppercase transition-colors hover:text-[#e8dcc2]/80"
         >
           {t.intro.skip}

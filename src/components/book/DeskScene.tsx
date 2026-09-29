@@ -234,9 +234,10 @@ function held() {
 function readCaster(): Rect | null {
   let best: { rect: Rect; p: number } | null = null;
   document.querySelectorAll<HTMLElement>("[data-desk-caster]").forEach((el) => {
+    /* Hidden casters count too: the open book is laid out (just hidden)
+       under the intro, and the desk must already know where it will be. */
     const r = el.getBoundingClientRect();
     if (r.width < 4 || r.height < 4) return;
-    if (getComputedStyle(el).visibility === "hidden") return;
     const p = PRIORITY[el.dataset.deskCaster ?? ""] ?? 0;
     if (!best || p > best.p) best = { rect: { x: r.left, y: r.top, w: r.width, h: r.height }, p };
   });
@@ -252,9 +253,12 @@ function toWorld(px: number, py: number, size: { width: number; height: number }
     open (or closed-intro) book was measured — the ending has no HTML book
     to measure, so it keeps the scale the reader last saw. */
 function useCasterRect(closed: boolean) {
-  const [rect, setRect] = useState<Rect | null>(null);
-  const [lastPpm, setLastPpm] = useState(2400);
-  const last = useRef<Rect | null>(null);
+  /* Measured on the very first render, not a few frames in: anything placed
+     from a guessed rect would visibly jump once the real one arrived. */
+  const [first] = useState(readCaster);
+  const [rect, setRect] = useState<Rect | null>(first);
+  const [lastPpm, setLastPpm] = useState(() => (first ? MathUtils.clamp(first.h / PAGE_METRES, 1400, 3600) : 2400));
+  const last = useRef<Rect | null>(first);
   const tick = useRef(0);
   useFrame(() => {
     tick.current = (tick.current + 1) % 6;
@@ -550,6 +554,9 @@ function Lamp({
   const flameMat = useRef<ShaderMaterial>(null);
   const glowMat = useRef<ShaderMaterial>(null);
   const knob = useRef<Mesh>(null);
+  /* Lit from dark when the lamp first appears: the flame and its light
+     swell up over most of a second, like a wick catching. */
+  const ignite = useRef(0);
   const seed = index === 0 ? 1.3 : 3.9;
   const u = ppm * PROP_SCALE * scale;
   /* The flame sits in the globe, above the fuel tank. */
@@ -593,7 +600,9 @@ function Lamp({
 
   useFrame(({ clock }, dt) => {
     /* The wick follows its target smoothly — turned, not switched. */
-    const level = stepLamp(index, dt);
+    ignite.current = Math.min(1, ignite.current + dt / 0.9);
+    const lit = ignite.current * ignite.current * (3 - 2 * ignite.current);
+    const level = stepLamp(index, dt) * lit;
     const t = clock.elapsedTime;
     const f = flicker(t, seed);
     /* The light flickers but holds still: a moving light would need its
@@ -605,7 +614,7 @@ function Lamp({
     }
     if (glowMat.current) glowMat.current.uniforms.uPower!.value = level * (0.7 + 0.3 * f);
     glowGlass(glassRef.current, 0.35 * level * f);
-    if (knob.current) knob.current.rotation.y = level * Math.PI * 1.5;
+    if (knob.current) knob.current.rotation.y = lampLive[index] * Math.PI * 1.5;
 
     /* Lamp 0 reports for the room: the HTML overlays follow both lamps. */
     if (index === 0) paintOverlays(f);
@@ -1547,9 +1556,12 @@ function Scene({ mode, chapter, onReadAgain, onLastPage }: SceneProps) {
         <Desk ppm={ppm} big={closed} />
       </Suspense>
       {rect && !closed ? <BookShadow rect={rect} ppm={ppm} /> : null}
+      {/* No lamps until the book has been measured (or the book is shut and
+          the ending lays them out): they appear where they belong, never
+          somewhere else first. */}
       <Quiet>
         <Suspense fallback={null}>
-          {lamps.map((l, i) => (
+          {(rect || closed ? lamps : []).map((l, i) => (
             <Lamp
               key={i}
               index={i as 0 | 1}

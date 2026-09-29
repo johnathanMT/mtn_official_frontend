@@ -14,11 +14,14 @@
  *    • and while it does, CSS hides the book for a Myanmar reader
  *      (html[data-lang="my"]:not([data-lang-ready])) — no flash of English.
  *
- *  Read it with useDict() / useLang(); change it with setLang().
+ *  Read it with useDict() / useLang(); change it with setLang(), or — from
+ *  the reader's own hand (the cover, the bookmark) — with switchLang(), which
+ *  cross-fades the old words into the new instead of swapping them.
  * ============================================================================
  */
 
 import { useEffect, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 
 import { en } from "@/i18n/en";
 import { my } from "@/i18n/my";
@@ -51,6 +54,26 @@ export function setLang(lang: Lang) {
     /* Private mode: the choice lasts for this page view only. */
   }
   listeners.forEach((fn) => fn());
+}
+
+/**
+ * Change the language as the reader's gesture: the page stays where it is
+ * and its ink cross-fades from one language to the other (View Transitions —
+ * the browser snapshots the old frame and blends it into the new one on the
+ * compositor). Where that is unsupported, or motion is reduced, it simply
+ * switches.
+ */
+export function switchLang(lang: Lang) {
+  if (lang === read()) return;
+  const doc = document as Document & { startViewTransition?: (update: () => void) => unknown };
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!doc.startViewTransition || reduce) {
+    setLang(lang);
+    return;
+  }
+  doc.startViewTransition(() => {
+    flushSync(() => setLang(lang));
+  });
 }
 
 export function useLang(): Lang {

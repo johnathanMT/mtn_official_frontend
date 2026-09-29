@@ -45,6 +45,8 @@ export const my: Dictionary = {
     lamps: "မီးအိမ်တို့",
     lampLeft: "လက်ဝဲ မီးအိမ် — မီးစာ",
     lampRight: "လက်ယာ မီးအိမ် — မီးစာ",
+    bookmark: "အင်္ဂလိပ်ဘာသာဖြင့် ဖတ်ရှုရန် — English",
+    bookmarkGlyph: "A",
   },
 
   intro: {

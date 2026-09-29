@@ -30,6 +30,9 @@ export const en = {
     lamps: "Lamps",
     lampLeft: "Left lamp — wick",
     lampRight: "Right lamp — wick",
+    /* The ribbon bookmark names the language it switches TO. */
+    bookmark: "Read in Myanmar — မြန်မာ",
+    bookmarkGlyph: "က",
   },
 
   intro: {

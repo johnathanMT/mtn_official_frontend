@@ -80,6 +80,7 @@ import {
 
 import dynamic from "next/dynamic";
 
+import Bookmark from "@/components/book/Bookmark";
 import ChapterCorners from "@/components/book/ChapterCorners";
 import { registerDarkOverlay, registerLightOverlay, setDeskPaused, setLampLevel, useLampLevels } from "@/components/book/DeskScene";
 import EndScene from "@/components/book/EndScene";
@@ -1112,6 +1113,9 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
 
             <ChapterCorners chapter={chapter} spread={spread} />
           </div>
+
+          {/* The ribbon bookmark: the language, changed where you are. */}
+          {!closing ? <Bookmark spread={spread} /> : null}
 
           {/* Thumb index: a tab per chapter on the fore-edge. */}
           {spread && !closing ? (
