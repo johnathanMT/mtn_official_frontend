@@ -630,7 +630,7 @@ class CanvasErrorBoundary extends React.Component<
  * CANVAS
  * ======================================================================== */
 
-function HeroCanvas() {
+function HeroCanvas({ paused }: { paused: boolean }) {
   const reducedMotion = useReducedMotion() ?? false;
   /* Stops rendering once scrolled past, and drops to the flat navy plate if
      the GPU gives up — see src/hooks/useCanvasGuard.ts. */
@@ -649,7 +649,9 @@ function HeroCanvas() {
           /* Capped at 1.5: at 1.75 a 3x phone renders a full-screen buffer
              ~36% larger for no visible gain under the veil and tone mapping. */
           dpr={[1, 1.5]}
-          frameloop={frameloop}
+          /* Mounted a turn early, hidden, so the statues are ready when the
+             page is reached — "demand" draws them once, then holds. */
+          frameloop={paused ? "demand" : frameloop}
           onCreated={onGuardCreated}
           /* No `camera` prop — <PerspectiveCamera makeDefault> below owns it,
              and a prop here would be configured and then discarded. */
@@ -685,12 +687,12 @@ function HeroCanvas() {
   );
 }
 
-export default function HeroJizo3D() {
+export default function HeroJizo3D({ paused = false }: { paused?: boolean }) {
   if (MODELS.length === 0) return null;
 
   return (
     <CanvasErrorBoundary key="hero-3d-matrix-gold">
-      <HeroCanvas />
+      <HeroCanvas paused={paused} />
     </CanvasErrorBoundary>
   );
 }

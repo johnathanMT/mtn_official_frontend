@@ -9,19 +9,23 @@
  *  tridents, forks, rings, crossbars — inside a double ring. The geometry is
  *  one list of stroke paths, so the same symbol can be:
  *
- *    gold    struck in gold leaf: a metal gradient, embossed by an SVG
- *            lighting filter (specular highlight raking from the top-left),
- *            and a warm glow around it — the front cover, the spinner;
+ *    gold    struck in gold leaf — the front cover, the title page, the
+ *            spinner. A PRE-RENDERED IMAGE (public/images/vegvisir-gold.webp):
+ *            this geometry with a metal gradient, embossed by an SVG lighting
+ *            filter and wrapped in a warm glow. Live, that filter stack was
+ *            re-rasterised whenever its layer scaled — the intro's 7× dive,
+ *            the spinner's pulse — and cost frames on phones. The image is
+ *            750 px square with the symbol in its central 600 px; re-bake it
+ *            if the geometry changes;
  *    ink     plain strokes in currentColor — for the inked first page, where
  *            every path can be drawn on (motion pathLength, `data-ink`);
- *    ember   currentColor with a glow — the title page inside the book.
+ *    ember   currentColor strokes, for anything tinted by its context.
  *
  *  Circles are written as paths so pathLength works on every piece alike.
  *  viewBox is 200 × 200, centre (100, 100).
  * ============================================================================
  */
 
-import { useId } from "react";
 import { motion } from "motion/react";
 
 /** A circle as a path, starting at its top: pathLength-friendly. */
@@ -71,7 +75,7 @@ export type VegvisirVariant = "gold" | "ink" | "ember";
 
 export default function Vegvisir({
   variant = "gold",
-  className,
+  className = "",
   strokeWidth,
   drawOn = false,
 }: {
@@ -81,10 +85,25 @@ export default function Vegvisir({
   /** Every path starts undrawn and carries data-ink, for the parent to animate. */
   drawOn?: boolean;
 }) {
-  const id = useId().replace(/:/g, "");
-  const gold = variant === "gold";
-  const sw = strokeWidth ?? (gold ? 4.2 : 2.4);
+  if (variant === "gold") {
+    /* The image's glow runs 12.5% past the symbol on every side. */
+    return (
+      <span aria-hidden="true" className={`relative block aspect-square ${className}`}>
+        {/* eslint-disable-next-line @next/next/no-img-element -- a fixed decorative asset, no optimisation wanted */}
+        <img
+          src="/images/vegvisir-gold.webp"
+          alt=""
+          width={750}
+          height={750}
+          decoding="async"
+          draggable={false}
+          className="pointer-events-none absolute -inset-[12.5%] h-[125%] w-[125%] max-w-none select-none"
+        />
+      </span>
+    );
+  }
 
+  const sw = strokeWidth ?? 2.4;
   const paths = [...RINGS, ...STUDS, ...HUB];
   const piece = (d: string, key: string, width?: number) =>
     drawOn ? (
@@ -95,55 +114,7 @@ export default function Vegvisir({
 
   return (
     <svg viewBox="0 0 200 200" aria-hidden="true" className={className} overflow="visible">
-      {gold ? (
-        <defs>
-          <linearGradient id={`${id}-metal`} x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#fff1c4" />
-            <stop offset="28%" stopColor="#e7c267" />
-            <stop offset="55%" stopColor="#b58a32" />
-            <stop offset="78%" stopColor="#f0cf7c" />
-            <stop offset="100%" stopColor="#7a5718" />
-          </linearGradient>
-          {/* Struck gold: the strokes' own alpha, blurred, becomes a height
-              map; a point light rakes across it for the specular edge; a
-              wide soft bloom behind is the glow. */}
-          <filter id={`${id}-emboss`} x="-25%" y="-25%" width="150%" height="150%" colorInterpolationFilters="sRGB">
-            <feGaussianBlur in="SourceAlpha" stdDeviation="1.4" result="height" />
-            <feSpecularLighting
-              in="height"
-              surfaceScale="4"
-              specularConstant="1.1"
-              specularExponent="24"
-              lightingColor="#fff6dc"
-              result="spec"
-            >
-              <fePointLight x="-40" y="-60" z="160" />
-            </feSpecularLighting>
-            <feComposite in="spec" in2="SourceAlpha" operator="in" result="shine" />
-            <feComposite in="SourceGraphic" in2="shine" operator="arithmetic" k1="0" k2="1" k3="0.9" k4="0" result="lit" />
-            {/* A hairline of shadow below-right: the stroke stands proud. */}
-            <feOffset in="SourceAlpha" dx="1.2" dy="1.6" result="drop" />
-            <feFlood floodColor="#1a0a02" floodOpacity="0.7" />
-            <feComposite in2="drop" operator="in" result="shadow" />
-            <feGaussianBlur in="SourceAlpha" stdDeviation="7" result="bloomA" />
-            <feFlood floodColor="#ffb347" floodOpacity="0.75" />
-            <feComposite in2="bloomA" operator="in" result="bloom" />
-            <feMerge>
-              <feMergeNode in="bloom" />
-              <feMergeNode in="shadow" />
-              <feMergeNode in="lit" />
-            </feMerge>
-          </filter>
-        </defs>
-      ) : null}
-      <g
-        fill="none"
-        stroke={gold ? `url(#${id}-metal)` : "currentColor"}
-        strokeWidth={sw}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        filter={gold ? `url(#${id}-emboss)` : undefined}
-      >
+      <g fill="none" stroke="currentColor" strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round">
         {paths.map((d, i) => piece(d, `p${i}`, i < 2 ? sw * (i === 0 ? 0.8 : 0.45) : undefined))}
         {STAVES.map((d, i) => (
           <g key={`s${i}`} transform={`rotate(${i * 45} 100 100)`}>

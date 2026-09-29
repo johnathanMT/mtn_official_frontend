@@ -268,6 +268,8 @@ export default function BookIntro() {
           <motion.div
             data-book
             data-desk-caster="intro"
+            /* The dive scales the book 7×: the desk must not chase it. */
+            data-desk-hold={phase !== "closed" ? "true" : undefined}
             className="pointer-events-none relative aspect-[5/7] w-[clamp(14rem,58vw,21rem)]"
             style={{
               transformStyle: "preserve-3d",
@@ -449,6 +451,11 @@ export default function BookIntro() {
                       <stop offset="100%" stopColor="#fff4d6" />
                     </linearGradient>
                   </defs>
+                  {/* Its glow: the same strokes, wide and faint. */}
+                  <g fill="none" stroke="#ffc870" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M60 20 H14 M24 8 L8 20 L24 32" strokeWidth="14" opacity="0.1" />
+                    <path d="M60 20 H14 M24 8 L8 20 L24 32" strokeWidth="7" opacity="0.2" />
+                  </g>
                   <path d="M78 20 H14" stroke="url(#seal-wisp)" strokeWidth="2.4" strokeLinecap="round" />
                   <path
                     d="M24 8 L8 20 L24 32"

@@ -825,22 +825,35 @@ html:not([data-book="open"]):has(.book-intro) {
   filter: drop-shadow(0 1px 0 rgb(0 0 0 / 0.6));
 }
 
+/* The glow is baked into the Vegvísir image: only its breath animates. */
 .book-sigil-glow {
-  filter: drop-shadow(0 0 6px rgb(240 201 106 / 0.35));
   animation: ember-breathe 5.5s ease-in-out infinite;
+  will-change: opacity;
 }
 
+/* The seal's pulse is a glow layer fading in and out — opacity on the
+   compositor — not an animated box-shadow, which repaints every frame. */
 .book-seal {
   background: radial-gradient(circle at 35% 30%, #f6e2a4, #c9a24a 55%, #6b4a16);
   box-shadow:
     0 0 0 2px rgb(58 26 8 / 0.6),
-    0 0 18px rgb(240 201 106 / 0.6);
-  animation: seal-pulse 2.6s ease-in-out infinite;
+    0 0 14px rgb(240 201 106 / 0.45);
+}
+.book-seal::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: 0 0 30px rgb(240 201 106 / 0.9);
+  animation: ember-breathe 2.6s ease-in-out infinite;
+  will-change: opacity;
+  pointer-events: none;
 }
 
 /* The onboarding hint: rings of light spreading from the seal, and a wisp
    beside the fore-edge nudging toward it. Transform/opacity only. */
 .seal-ripple {
+  will-change: transform, opacity;
   box-shadow:
     0 0 0 2px rgb(255 226 150 / 0.75),
     0 0 16px 4px rgb(240 201 106 / 0.55);
@@ -858,12 +871,11 @@ html:not([data-book="open"]):has(.book-intro) {
   }
 }
 
-.seal-pointer {
-  filter: drop-shadow(0 0 4px rgb(255 214 130 / 0.9)) drop-shadow(0 0 12px rgb(240 170 80 / 0.6));
-}
-
+/* No CSS filter here: a filter over a moving child repaints every frame.
+   The wisp's glow is drawn into its SVG as soft wide strokes. */
 .seal-pointer-nudge {
   animation: seal-nudge 1.6s ease-in-out infinite;
+  will-change: transform, opacity;
 }
 
 @keyframes seal-nudge {
@@ -878,15 +890,24 @@ html:not([data-book="open"]):has(.book-intro) {
   }
 }
 
+/* The sheen is a band that slides (transform), not a background that
+   scrolls (background-position repaints the cover every frame). */
 .book-sheen {
+  overflow: hidden;
+}
+.book-sheen::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 250%;
   background: linear-gradient(
     105deg,
     transparent 35%,
     rgb(255 236 190 / 0.1) 50%,
     transparent 65%
   );
-  background-size: 250% 100%;
   animation: book-sheen 7s ease-in-out infinite;
+  will-change: transform;
 }
 
 .book-aura {
@@ -909,27 +930,13 @@ html:not([data-book="open"]):has(.book-intro) {
 }
 
 
-@keyframes seal-pulse {
-  0%,
-  100% {
-    box-shadow:
-      0 0 0 2px rgb(58 26 8 / 0.6),
-      0 0 14px rgb(240 201 106 / 0.45);
-  }
-  50% {
-    box-shadow:
-      0 0 0 2px rgb(58 26 8 / 0.6),
-      0 0 30px rgb(240 201 106 / 0.9);
-  }
-}
-
 @keyframes book-sheen {
   0%,
   100% {
-    background-position: 120% 0;
+    transform: translateX(-60%);
   }
   50% {
-    background-position: -20% 0;
+    transform: translateX(8%);
   }
 }
 

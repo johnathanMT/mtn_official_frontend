@@ -37,16 +37,23 @@
  *  metres convert through `ppm` (pixels per metre, from the book: a page is
  *  30 cm tall).
  *
- *  PERFORMANCE. The canvas stops rendering entirely while a page turns
- *  (setDeskPaused) so the paper has the GPU to itself; phones render at 1×
- *  with smaller shadow maps and one shadow-casting lamp.
+ *  PERFORMANCE. The canvas renders on demand, paced by FrameDriver: every
+ *  display frame on a desktop, every other one on a phone (flames need no
+ *  more than 30 fps), and not at all while a page turns (setDeskPaused) so
+ *  the paper has the GPU to itself. Point-light shadows cost six extra
+ *  renders per lamp, and nothing that casts them moves fast, so they are
+ *  redrawn every third rendered frame. While the book is being animated
+ *  (the intro's dive, a phone's closing) the desk holds its layout instead
+ *  of rebuilding itself around a moving target. Phones render at 1× with
+ *  smaller shadow maps and one shadow-casting lamp; a desktop drops to 1×
+ *  if it cannot keep up.
  * ============================================================================
  */
 
 import * as React from "react";
 import { Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
-import { Billboard, PerspectiveCamera, useGLTF, useTexture } from "@react-three/drei";
+import { Billboard, PerformanceMonitor, PerspectiveCamera, useGLTF, useTexture } from "@react-three/drei";
 import {
   AdditiveBlending,
   CanvasTexture,
@@ -63,6 +70,7 @@ import {
   Vector3,
   type Group,
   type Material,
+  type Object3D,
   type Mesh,
   type MeshBasicMaterial,
   type PerspectiveCamera as PerspectiveCameraImpl,
@@ -135,9 +143,14 @@ export function useLampLevels() {
 const lightOverlays = new Set<HTMLElement>();
 const darkOverlays = new Set<HTMLElement>();
 
+/* The last values written, so an unchanged value is never written again. */
+let lastWarm = "";
+let lastDark = "";
+
 /** Let an HTML element's opacity follow the lamps' warm light. */
 export function registerLightOverlay(el: HTMLElement | null) {
   if (!el) return () => {};
+  lastWarm = "";
   lightOverlays.add(el);
   return () => {
     lightOverlays.delete(el);
@@ -147,6 +160,7 @@ export function registerLightOverlay(el: HTMLElement | null) {
 /** Let an HTML element darken as the lamps are turned down. */
 export function registerDarkOverlay(el: HTMLElement | null) {
   if (!el) return () => {};
+  lastDark = "";
   darkOverlays.add(el);
   return () => {
     darkOverlays.delete(el);
@@ -168,13 +182,21 @@ function glowGlass(materials: readonly MeshStandardMaterial[], intensity: number
   for (const g of materials) g.emissiveIntensity = intensity;
 }
 
-/** Write the room's light and dark onto the HTML page overlays. */
+/** Write the room's light and dark onto the HTML page overlays — in steps
+    of 1/50, and only when the step changes: each write re-composites the
+    blended layer over the whole page. */
 function paintOverlays(f: number) {
   const avg = (lampLive[0] + lampLive[1]) / 2;
-  const warm = (avg * (0.7 + 0.3 * f)).toFixed(3);
-  const dark = ((1 - avg) * 0.78).toFixed(3);
-  lightOverlays.forEach((el) => (el.style.opacity = warm));
-  darkOverlays.forEach((el) => (el.style.opacity = dark));
+  const warm = (Math.round(avg * (0.7 + 0.3 * f) * 50) / 50).toFixed(2);
+  const dark = (Math.round((1 - avg) * 0.78 * 50) / 50).toFixed(2);
+  if (warm !== lastWarm) {
+    lastWarm = warm;
+    lightOverlays.forEach((el) => (el.style.opacity = warm));
+  }
+  if (dark !== lastDark) {
+    lastDark = dark;
+    darkOverlays.forEach((el) => (el.style.opacity = dark));
+  }
 }
 
 /** Layered sines — cheap, smooth, never repeating in a way the eye catches.
@@ -200,6 +222,14 @@ interface Rect {
 }
 
 const PRIORITY: Record<string, number> = { intro: 3, book: 1 };
+
+/** A caster marked data-desk-hold is mid-animation (the intro diving into
+    the page, a phone's book drawing back as it closes): keep the layout
+    the desk already has rather than rebuild lamps and desk every few
+    frames around a moving target. */
+function held() {
+  return document.querySelector('[data-desk-caster][data-desk-hold="true"]') !== null;
+}
 
 function readCaster(): Rect | null {
   let best: { rect: Rect; p: number } | null = null;
@@ -228,7 +258,7 @@ function useCasterRect(closed: boolean) {
   const tick = useRef(0);
   useFrame(() => {
     tick.current = (tick.current + 1) % 6;
-    if (tick.current !== 0) return;
+    if (tick.current !== 0 || held()) return;
     const r = readCaster();
     const l = last.current;
     const moved =
@@ -246,19 +276,39 @@ function useCasterRect(closed: boolean) {
 const isPhone = () => typeof window !== "undefined" && Math.min(window.innerWidth, window.innerHeight) < 700;
 
 /* ---------------------------------------------------------------------------
- * PAUSE
+ * FRAME PACING — see PERFORMANCE above
  * ------------------------------------------------------------------------ */
 
-function PauseSync() {
-  const setFrameloop = useThree((s) => s.setFrameloop);
+function FrameDriver({ phone }: { phone: boolean }) {
+  const invalidate = useThree((s) => s.invalidate);
+  const get = useThree((s) => s.get);
   useEffect(() => {
-    const apply = (p: boolean) => setFrameloop(p ? "never" : "always");
-    apply(paused);
-    pauseListeners.add(apply);
-    return () => {
-      pauseListeners.delete(apply);
+    /* The renderer is three.js's, configured imperatively (read through the
+       store, not held as React state). */
+    const { gl } = get();
+    gl.shadowMap.autoUpdate = false;
+    gl.shadowMap.needsUpdate = true;
+    let raf = 0;
+    let n = 0;
+    const tick = () => {
+      raf = requestAnimationFrame(tick);
+      if (paused) return;
+      n += 1;
+      if (phone && n % 2 === 1) return;
+      if (n % (phone ? 6 : 3) === 0) gl.shadowMap.needsUpdate = true;
+      invalidate();
     };
-  }, [setFrameloop]);
+    raf = requestAnimationFrame(tick);
+    /* Coming back from a page turn, redraw the shadows at once. */
+    const onPause = (p: boolean) => {
+      if (!p) gl.shadowMap.needsUpdate = true;
+    };
+    pauseListeners.add(onPause);
+    return () => {
+      cancelAnimationFrame(raf);
+      pauseListeners.delete(onPause);
+    };
+  }, [get, invalidate, phone]);
   return null;
 }
 
@@ -370,6 +420,26 @@ function BookShadow({ rect, ppm }: { rect: Rect; ppm: number }) {
  * A MODEL, placed on the desk
  * ------------------------------------------------------------------------ */
 
+/** No transmission anywhere on the desk. Any visible transmissive material
+    makes three.js re-render the whole opaque scene into an extra target
+    EVERY FRAME (and compile a second variant of every shader for it). The
+    scans carry it where it buys nothing — the lantern's brass is metal, and
+    metal does not transmit — so it is turned off; true glass (the
+    magnifier's lens) becomes plain transparent glass instead. */
+function withoutTransmission(mat: Material): Material {
+  const m = mat as MeshStandardMaterial & { transmission?: number };
+  if (!m.transmission) return mat;
+  const glassy = mat.transparent;
+  const c = m.clone() as MeshStandardMaterial & { transmission: number };
+  c.transmission = 0;
+  if (glassy) {
+    c.opacity = 0.22;
+    c.roughness = 0.05;
+    c.depthWrite = false;
+  }
+  return c;
+}
+
 function Prop({
   name,
   x,
@@ -378,6 +448,7 @@ function Prop({
   scale = 1,
   spin = 0,
   flat = false,
+  shown = true,
 }: {
   name: string;
   x: number;
@@ -388,6 +459,8 @@ function Prop({
   spin?: number;
   /** Modelled standing but meant to lie on the desk (magnifier, watch). */
   flat?: boolean;
+  /** Mounted ahead of its chapter (see WARM-UP), hidden until then. */
+  shown?: boolean;
 }) {
   const { scene } = useGLTF(MODEL(name), DRACO);
   const object = useMemo(() => {
@@ -397,13 +470,14 @@ function Prop({
       if (m.isMesh) {
         m.castShadow = true;
         m.receiveShadow = true;
+        m.material = Array.isArray(m.material) ? m.material.map(withoutTransmission) : withoutTransmission(m.material);
       }
     });
     return clone;
   }, [scene]);
   const s = ppm * PROP_SCALE * scale;
   return (
-    <group position={[x, y, 0]} rotation={[0, 0, MathUtils.degToRad(spin)]}>
+    <group position={[x, y, 0]} rotation={[0, 0, MathUtils.degToRad(spin)]} visible={shown}>
       {/* Models are Y-up; the desk's up is +Z. */}
       <group rotation={[flat ? 0 : Math.PI / 2, 0, 0]} scale={s}>
         <primitive object={object} />
@@ -491,7 +565,8 @@ function Lamp({
     clone.traverse((o) => {
       const m = o as Mesh;
       if (!m.isMesh) return;
-      const mat = m.material as Material;
+      const mat = withoutTransmission(m.material as Material);
+      m.material = mat;
       if (mat.name.toLowerCase().includes("glass")) {
         const g = (mat as MeshStandardMaterial).clone();
         g.emissive = new Color("#ff9a4a");
@@ -521,10 +596,9 @@ function Lamp({
     const level = stepLamp(index, dt);
     const t = clock.elapsedTime;
     const f = flicker(t, seed);
-    if (light.current) {
-      light.current.intensity = base * level * (0.82 + 0.18 * f);
-      light.current.position.set(Math.sin(t * 2.1 + seed) * 0.002 * u, Math.cos(t * 1.6 + seed) * 0.002 * u, flameZ);
-    }
+    /* The light flickers but holds still: a moving light would need its
+       shadows redrawn every frame. */
+    if (light.current) light.current.intensity = base * level * (0.82 + 0.18 * f);
     if (flameMat.current) {
       flameMat.current.uniforms.uTime!.value = t;
       flameMat.current.uniforms.uPower!.value = Math.min(1, level * 1.4) * (0.8 + 0.2 * f);
@@ -648,43 +722,48 @@ function useRuneTexture(name: keyof typeof RUNES) {
   }, [name]);
 }
 
-function GlowRune({ name, x, y, size, phase }: { name: keyof typeof RUNES; x: number; y: number; size: number; phase: number }) {
+function GlowRune({
+  name,
+  x,
+  y,
+  size,
+  phase,
+  shown,
+}: {
+  name: keyof typeof RUNES;
+  x: number;
+  y: number;
+  size: number;
+  phase: number;
+  shown: boolean;
+}) {
   const tex = useRuneTexture(name);
   const mat = useRef<MeshBasicMaterial>(null);
   useFrame(({ clock }) => {
     if (mat.current) mat.current.opacity = 0.3 + 0.7 * Math.max(0, Math.sin(clock.elapsedTime * 1.4 - phase)) ** 2;
   });
   return (
-    <mesh position={[x, y, 0.5]}>
+    <mesh position={[x, y, 0.5]} visible={shown}>
       <planeGeometry args={[size * 0.6, size]} />
       <meshBasicMaterial ref={mat} map={tex} color="#8ff0d8" transparent depthWrite={false} blending={AdditiveBlending} />
     </mesh>
   );
 }
 
-/** A pulsing coloured light. `worldScale` is the scale of any group it sits
-    in: intensity must follow WORLD distance (pixels), not local units. */
-function GlowLight({
-  x,
-  y,
-  z,
-  color = "#5fd4b0",
-  strength = 1,
-  worldScale = 1,
-}: {
-  x: number;
-  y: number;
-  z: number;
-  color?: string;
-  strength?: number;
-  worldScale?: number;
-}) {
+/** The one coloured light of the room — ALWAYS in the scene, dark unless
+    something glows (the Tech chapter's runes, the gate at the end). Three.js
+    compiles every material for the number of lights present, so a light
+    that came and went would recompile the whole desk mid-turn; this one
+    only moves and changes strength. `at` is its world position (z is its
+    height, which sets its reach). */
+function AccentLight({ at, strength = 1 }: { at: readonly [number, number, number] | null; strength?: number }) {
   const light = useRef<PointLight>(null);
   useFrame(({ clock }) => {
-    const d = z * worldScale;
-    if (light.current) light.current.intensity = strength * d * d * (0.6 + 0.4 * Math.sin(clock.elapsedTime * 1.4));
+    if (!light.current) return;
+    const z = at ? at[2] : 0;
+    light.current.intensity = at ? strength * z * z * (0.6 + 0.4 * Math.sin(clock.elapsedTime * 1.4)) : 0;
   });
-  return <pointLight ref={light} position={[x, y, z]} color={color} decay={2} distance={0} />;
+  return <pointLight ref={light} position={at ? [at[0], at[1], at[2]] : [0, 0, 1]} color="#5fd4b0" decay={2} distance={0} />;
 }
 
 /* ---------------------------------------------------------------------------
@@ -718,14 +797,14 @@ const FOG_FRAG = /* glsl */ `
   }
 `;
 
-function Fog() {
+function Fog({ shown }: { shown: boolean }) {
   const size = useThree((s) => s.size);
   const mat = useRef<ShaderMaterial>(null);
   useFrame(({ clock }) => {
     if (mat.current) mat.current.uniforms.uTime!.value = clock.elapsedTime;
   });
   return (
-    <mesh position={[0, 0, 4]}>
+    <mesh position={[0, 0, 4]} visible={shown}>
       <planeGeometry args={[size.width * 1.2, size.height * 1.1]} />
       <shaderMaterial
         ref={mat}
@@ -743,12 +822,18 @@ function Fog() {
  * THE ENDING — closed book, stone archway, torn paper
  * ------------------------------------------------------------------------ */
 
-/** Ease an object up out of the desk after `delay` seconds. */
-function useRise(delay: number, seconds = 1.3) {
+/** Ease an object up out of the desk `delay` seconds after it becomes
+    active; flat and hidden while it is not. */
+function useRise(active: boolean, delay: number, seconds = 1.3) {
   const group = useRef<Group>(null);
   const t0 = useRef<number | null>(null);
   useFrame(({ clock }) => {
     if (!group.current) return;
+    if (!active) {
+      t0.current = null;
+      group.current.visible = false;
+      return;
+    }
     if (t0.current === null) t0.current = clock.elapsedTime;
     const k = MathUtils.clamp((clock.elapsedTime - t0.current - delay) / seconds, 0, 1);
     const e = 1 - (1 - k) ** 3;
@@ -762,7 +847,7 @@ function useRise(delay: number, seconds = 1.3) {
     lies back-board up with its spine on the RIGHT and the fore-edge on the
     left. A leather slab with page edges, raised bands on the spine and the
     Vegvísir tooled in gold on the board. */
-function ClosedBook({ x, y, m }: { x: number; y: number; m: number }) {
+function ClosedBook({ x, y, m, shown }: { x: number; y: number; m: number; shown: boolean }) {
   const [leather, leatherNormal] = useTexture(["/textures/v1/leather_1k.jpg", "/textures/v1/leather_nor_gl_1k.jpg"]);
   const W = 0.215 * m;
   const H = 0.3 * m;
@@ -832,7 +917,7 @@ function ClosedBook({ x, y, m }: { x: number; y: number; m: number }) {
   }, [leather, leatherNormal]);
 
   return (
-    <group position={[x, y, D / 2]} rotation={[0, 0, MathUtils.degToRad(9)]}>
+    <group position={[x, y, D / 2]} rotation={[0, 0, MathUtils.degToRad(9)]} visible={shown}>
       <mesh castShadow receiveShadow material={materials}>
         <boxGeometry args={[W, H, D]} />
       </mesh>
@@ -879,13 +964,13 @@ const ARCH = { pillarW: 0.042, depth: 0.06, springAt: 0.2, inner: 0.055, outer: 
 const { pillarW, depth, springAt, inner, outer } = ARCH;
 
 /** An ancient sandstone archway, cut block by block, its gate alight. */
-function StoneArch({ x, y, m, onEnter }: { x: number; y: number; m: number; onEnter: () => void }) {
+function StoneArch({ x, y, m, active, onEnter }: { x: number; y: number; m: number; active: boolean; onEnter: () => void }) {
   const [map, normalMap, roughnessMap] = useTexture([
     "/textures/v1/stone_diff_1k.jpg",
     "/textures/v1/stone_nor_gl_1k.jpg",
     "/textures/v1/stone_rough_1k.jpg",
   ]);
-  const rise = useRise(0.9);
+  const rise = useRise(active, 0.9);
   const portal = useRef<ShaderMaterial>(null);
   const hover = useRef(0);
   const hoverTarget = useRef(0);
@@ -955,9 +1040,13 @@ function StoneArch({ x, y, m, onEnter }: { x: number; y: number; m: number; onEn
   }, [map, normalMap, roughnessMap]);
 
   /* The HTML ending shows its "summoning" spinner until the gate is out. */
+  useEffect(() => {
+    if (!active) setPortalReady(false);
+  }, [active]);
   useEffect(() => () => setPortalReady(false), []);
 
   useFrame(({ clock }, dt) => {
+    if (!active) return;
     if ((rise.current?.scale.z ?? 0) > 0.5) setPortalReady(true);
     hover.current += (hoverTarget.current - hover.current) * Math.min(1, dt * 6);
     if (portal.current) {
@@ -968,14 +1057,17 @@ function StoneArch({ x, y, m, onEnter }: { x: number; y: number; m: number; onEn
 
   const handlers = {
     onClick: (e: ThreeEvent<MouseEvent>) => {
+      if (!active) return;
       e.stopPropagation();
       onEnter();
     },
     onPointerOver: () => {
+      if (!active) return;
       hoverTarget.current = 1;
       document.body.style.cursor = "pointer";
     },
     onPointerOut: () => {
+      if (!active) return;
       hoverTarget.current = 0;
       document.body.style.cursor = "";
     },
@@ -1011,8 +1103,8 @@ function StoneArch({ x, y, m, onEnter }: { x: number; y: number; m: number; onEn
           />
         </mesh>
       </group>
-      {/* The gate's light on the stones and the desk. */}
-      <GlowLight x={0} y={-0.05} z={0.12} strength={1.4} worldScale={m} />
+      {/* The gate's light on the stones and the desk is the room's
+          AccentLight (Scene), moved here while the book is shut. */}
     </group>
   );
 }
@@ -1101,6 +1193,7 @@ function Scrap({
   spin,
   text,
   seed,
+  active,
   onPress,
 }: {
   x: number;
@@ -1109,6 +1202,7 @@ function Scrap({
   spin: number;
   text: string;
   seed: number;
+  active: boolean;
   onPress: () => void;
 }) {
   const paper = useTexture("/textures/v1/paper_1k.jpg");
@@ -1125,7 +1219,9 @@ function Scrap({
   const tex = useScrapTexture(text, lang === "my" ? "" : "italic", family, paper, seed);
   const lift = useRef<Group>(null);
   const target = useRef(0);
-  const rise = useRise(1.6, 0.6);
+  const rise = useRise(active, 1.6, 0.6);
+  /* The sheet appears only once its inked texture is drawn: warm it then. */
+  useWarmCompile(lift, tex);
 
   /* A sheet that has been folded and lies not quite flat. */
   const geometry = useMemo(() => {
@@ -1160,14 +1256,17 @@ function Scrap({
             geometry={geometry}
             castShadow
             onClick={(e) => {
+              if (!active) return;
               e.stopPropagation();
               onPress();
             }}
             onPointerOver={() => {
+              if (!active) return;
               target.current = 1;
               document.body.style.cursor = "pointer";
             }}
             onPointerOut={() => {
+              if (!active) return;
               target.current = 0;
               document.body.style.cursor = "";
             }}
@@ -1189,6 +1288,56 @@ function Scrap({
       </group>
     </group>
   );
+}
+
+/* ---------------------------------------------------------------------------
+ * WARM-UP — no loading or shader compiling in the middle of a page turn
+ * ---------------------------------------------------------------------------
+ * A chapter's objects, the first time they appear, would have to download
+ * and compile their shaders — a stall of 50 ms or more in the frame a page
+ * starts to turn. So once the page is idle, EVERYTHING the desk will ever
+ * show is mounted (hidden) and compiled in the background: showing it later
+ * only flips `visible`. Each piece compiles itself as it finishes loading
+ * (Warmed). The light count and fog never change (AccentLight, the
+ * permanent fog), so what is compiled stays valid.
+ * ------------------------------------------------------------------------ */
+
+/** True a few seconds after the desk first appears, once the page is idle. */
+function useWarm() {
+  const [warm, setWarm] = useState(false);
+  useEffect(() => {
+    let idle = 0;
+    const timer = window.setTimeout(() => {
+      if ("requestIdleCallback" in window) idle = window.requestIdleCallback(() => setWarm(true), { timeout: 3000 });
+      else setWarm(true);
+    }, 2500);
+    return () => {
+      window.clearTimeout(timer);
+      if (idle) window.cancelIdleCallback(idle);
+    };
+  }, []);
+  return warm;
+}
+
+/** Compile the materials under `ref` — hidden or not — without blocking
+    (KHR_parallel_shader_compile), against the room's real lights and fog,
+    as soon as they exist. Rerun when `key` changes (a texture that arrives
+    late brings its material with it). */
+function useWarmCompile(ref: React.RefObject<Object3D | null>, key?: unknown) {
+  const get = useThree((s) => s.get);
+  useEffect(() => {
+    const object = ref.current;
+    if (!object) return;
+    const { gl, scene, camera } = get();
+    void gl.compileAsync(object, camera, scene).catch(() => {});
+  }, [get, ref, key]);
+}
+
+/** A piece of the desk that compiles itself the moment it has loaded. */
+function Warmed({ children }: { children: ReactNode }) {
+  const group = useRef<Group>(null);
+  useWarmCompile(group);
+  return <group ref={group}>{children}</group>;
 }
 
 /* ---------------------------------------------------------------------------
@@ -1234,6 +1383,7 @@ function Scene({ mode, chapter, onReadAgain, onLastPage }: SceneProps) {
   const ppm = closed ? lastPpm : rect ? MathUtils.clamp(rect.h / PAGE_METRES, 1400, 3600) : lastPpm;
   const u = ppm * PROP_SCALE;
   const W = (px: number, py: number) => toWorld(px, py, size);
+  const warm = useWarm();
 
   const r: Rect = rect ?? { x: size.width * 0.2, y: size.height * 0.1, w: size.width * 0.6, h: size.height * 0.8 };
   const L = r.x;
@@ -1248,7 +1398,9 @@ function Scene({ mode, chapter, onReadAgain, onLastPage }: SceneProps) {
   const add = (key: string, node: ReactNode) =>
     props.push(
       <Quiet key={key}>
-        <Suspense fallback={null}>{node}</Suspense>
+        <Suspense fallback={null}>
+          <Warmed>{node}</Warmed>
+        </Suspense>
       </Quiet>,
     );
 
@@ -1302,41 +1454,49 @@ function Scene({ mode, chapter, onReadAgain, onLastPage }: SceneProps) {
   }
   const sized = (metres: number) => Math.min(1, fit / (metres * u));
 
-  if (mode === "book" && chapter === "about") {
-    add("notebook", <Prop name="binder_notebook" x={slotA[0]} y={slotA[1]} ppm={ppm} spin={82} scale={sized(0.2)} />);
-    add("watch", <Prop name="vintage_pocket_watch" x={slotB[0]} y={slotB[1]} ppm={ppm} flat spin={-24} scale={Math.min(1.4, sized(0.07))} />);
+  /* Each chapter's objects are mounted when the chapter is reached — or,
+     once the desk is warm, all of them, hidden, so none compiles or loads
+     mid-turn (WARM-UP below). */
+  const on = (ch: ChapterId) => mode === "book" && chapter === ch;
+  const mount = (ch: ChapterId) => warm || on(ch);
+
+  if (mount("about")) {
+    add("notebook", <Prop name="binder_notebook" x={slotA[0]} y={slotA[1]} ppm={ppm} spin={82} scale={sized(0.2)} shown={on("about")} />);
+    add("watch", <Prop name="vintage_pocket_watch" x={slotB[0]} y={slotB[1]} ppm={ppm} flat spin={-24} scale={Math.min(1.4, sized(0.07))} shown={on("about")} />);
   }
-  if (mode === "book" && chapter === "adventure") {
-    add("elephant", <Prop name="carved_wooden_elephant" x={slotA[0]} y={slotA[1]} ppm={ppm} spin={-30} scale={Math.min(1.6, sized(0.11))} />);
-    add("magnifier", <Prop name="magnifying_glass_01" x={slotB[0]} y={slotB[1]} ppm={ppm} flat spin={-20} scale={sized(0.14)} />);
+  if (mount("adventure")) {
+    add("elephant", <Prop name="carved_wooden_elephant" x={slotA[0]} y={slotA[1]} ppm={ppm} spin={-30} scale={Math.min(1.6, sized(0.11))} shown={on("adventure")} />);
+    add("magnifier", <Prop name="magnifying_glass_01" x={slotB[0]} y={slotB[1]} ppm={ppm} flat spin={-20} scale={sized(0.14)} shown={on("adventure")} />);
   }
-  if (mode === "book" && chapter === "art") {
-    add("bust", <Prop name="marble_bust_01" x={slotA[0]} y={slotA[1]} ppm={ppm} scale={Math.min(0.42, sized(0.3))} spin={20} />);
-    add("statue", <Prop name="gothic_statue" x={slotB[0]} y={slotB[1]} ppm={ppm} scale={Math.min(0.14, sized(1.6))} spin={-15} />);
+  if (mount("art")) {
+    add("bust", <Prop name="marble_bust_01" x={slotA[0]} y={slotA[1]} ppm={ppm} scale={Math.min(0.42, sized(0.3))} spin={20} shown={on("art")} />);
+    add("statue", <Prop name="gothic_statue" x={slotB[0]} y={slotB[1]} ppm={ppm} scale={Math.min(0.14, sized(1.6))} spin={-15} shown={on("art")} />);
   }
-  if (mode === "book" && chapter === "tech") {
-    add("compass", <Prop name="seadogs_compass" x={slotB[0]} y={slotB[1]} ppm={ppm} scale={Math.min(1.6, sized(0.16))} spin={-20} />);
+  let accent: readonly [number, number, number] | null = null;
+  let accentStrength = 1;
+  if (mount("tech")) {
+    const shown = on("tech");
+    add("compass", <Prop name="seadogs_compass" x={slotB[0]} y={slotB[1]} ppm={ppm} scale={Math.min(1.6, sized(0.16))} spin={-20} shown={shown} />);
     const runes: (keyof typeof RUNES)[] = ["raidho", "kenaz", "gebo", "dagaz", "perthro", "ansuz"];
     if (strip) {
       runes.slice(0, 3).forEach((name, i) => {
-        add(`rune-${name}`, <GlowRune name={name} x={slotA[0] + (i - 1) * fit * 0.4} y={slotA[1]} size={fit * 0.5} phase={i * 0.6} />);
+        add(`rune-${name}`, <GlowRune name={name} x={slotA[0] + (i - 1) * fit * 0.4} y={slotA[1]} size={fit * 0.5} phase={i * 0.6} shown={shown} />);
       });
-      add("rune-light", <GlowLight x={slotA[0]} y={slotA[1]} z={0.1 * u} />);
     } else {
       const leftX = MathUtils.clamp(L * 0.5, size.width * 0.05, L);
       runes.forEach((name, i) => {
         const p = W(leftX, T + r.h * (0.14 + i * 0.075));
-        add(`rune-${name}`, <GlowRune name={name} x={p[0]} y={p[1]} size={Math.min(0.05 * u, fit * 0.55)} phase={i * 0.6} />);
+        add(`rune-${name}`, <GlowRune name={name} x={p[0]} y={p[1]} size={Math.min(0.05 * u, fit * 0.55)} phase={i * 0.6} shown={shown} />);
       });
-      add("rune-light", <GlowLight x={slotA[0]} y={slotA[1]} z={0.12 * u} />);
     }
+    if (shown) accent = [slotA[0], slotA[1], (strip ? 0.1 : 0.12) * u];
   }
-  if (mode === "book" && chapter === "fortune") {
-    add("goblets", <Prop name="brass_goblets" x={slotA[0]} y={slotA[1]} ppm={ppm} scale={Math.min(0.7, sized(0.45))} spin={100} />);
-    add("fog", <Fog />);
+  if (mount("fortune")) {
+    add("goblets", <Prop name="brass_goblets" x={slotA[0]} y={slotA[1]} ppm={ppm} scale={Math.min(0.7, sized(0.45))} spin={100} shown={on("fortune")} />);
+    add("fog", <Fog shown={on("fortune")} />);
   }
 
-  if (closed) {
+  if (warm || closed) {
     const m = ppm;
     const book = portrait ? [-0.045 * m, -0.02 * m] : [-0.13 * m, 0];
     const arch = portrait ? [0.05 * m, 0.14 * m] : [0.15 * m, 0.08 * m];
@@ -1349,25 +1509,36 @@ function Scene({ mode, chapter, onReadAgain, onLastPage }: SceneProps) {
           [-0.1 * m, -0.165 * m, 6],
           [0.07 * m, -0.18 * m, -4],
         ];
-    add("closed-book", <ClosedBook x={book[0]!} y={book[1]!} m={m} />);
+    add("closed-book", <ClosedBook x={book[0]!} y={book[1]!} m={m} shown={closed} />);
     add(
       "arch",
       <StoneArch
         x={arch[0]!}
         y={arch[1]!}
         m={m}
+        active={closed}
         onEnter={() => window.open(DEVELOPER_PORTAL.href, "_blank", "noopener,noreferrer")}
       />,
     );
-    add("scrap-again", <Scrap x={scraps[0]![0]!} y={scraps[0]![1]!} spin={scraps[0]![2]!} m={m} text={t.closed.readAgain} seed={11} onPress={onReadAgain} />);
-    add("scrap-last", <Scrap x={scraps[1]![0]!} y={scraps[1]![1]!} spin={scraps[1]![2]!} m={m} text={t.closed.lastPage} seed={29} onPress={onLastPage} />);
+    add("scrap-again", <Scrap x={scraps[0]![0]!} y={scraps[0]![1]!} spin={scraps[0]![2]!} m={m} text={t.closed.readAgain} seed={11} active={closed} onPress={onReadAgain} />);
+    add("scrap-last", <Scrap x={scraps[1]![0]!} y={scraps[1]![1]!} spin={scraps[1]![2]!} m={m} text={t.closed.lastPage} seed={29} active={closed} onPress={onLastPage} />);
+    /* The gate's glow: a little in front of the arch, turned with it. */
+    if (closed) {
+      const a = MathUtils.degToRad(-8);
+      accent = [arch[0]! + 0.05 * m * Math.sin(a), arch[1]! - 0.05 * m * Math.cos(a), 0.12 * m];
+      accentStrength = 1.4;
+    }
   }
 
   return (
     <>
-      <PauseSync />
+      <FrameDriver phone={phone} />
       <CameraRig mode={mode} ppm={ppm} portrait={portrait} />
-      {closed ? <fog attach="fog" args={["#050302", 0.7 * ppm, 2.2 * ppm]} /> : null}
+      {/* Fog only matters in the ending, but it is always attached — pushed
+          out of reach overhead — because adding it later would recompile
+          every material in the room. */}
+      <fog attach="fog" args={["#050302", closed ? 0.7 * ppm : 1e9, closed ? 2.2 * ppm : 2e9]} />
+      <AccentLight at={accent} strength={accentStrength} />
       {/* A dark room, but not a black one: a little bounce off the walls
           keeps the far wood and the book's edges readable. */}
       <ambientLight intensity={0.045} color="#9a8474" />
@@ -1398,11 +1569,13 @@ function Scene({ mode, chapter, onReadAgain, onLastPage }: SceneProps) {
 
 export default function DeskScene(props: SceneProps) {
   const phone = isPhone();
+  const [dpr, setDpr] = useState(() => (phone ? 1 : Math.min(1.5, typeof window !== "undefined" ? window.devicePixelRatio : 1)));
   return (
     <Canvas
       className="desk-canvas"
       style={{ position: "fixed", inset: 0, zIndex: 0 }}
-      dpr={phone ? 1 : [1, 1.5]}
+      frameloop="demand"
+      dpr={dpr}
       shadows={{ type: PCFShadowMap }}
       gl={{ antialias: !phone, alpha: false, powerPreference: "default" }}
       camera={{ fov: FOV_TOP, position: [0, 0, 2000] }}
@@ -1413,6 +1586,9 @@ export default function DeskScene(props: SceneProps) {
         gl.toneMappingExposure = 1.22;
       }}
     >
+      {/* A desktop GPU that cannot hold the frame rate renders at 1×. (Not
+          on phones: they already run at 1× and deliberately at 30 fps.) */}
+      {phone ? null : <PerformanceMonitor onDecline={() => setDpr(1)} />}
       <Scene {...props} />
     </Canvas>
   );

@@ -76,6 +76,9 @@ export interface PageCtx {
   pageOf: (target: BookTarget) => number;
   /** On screen or one turn away. Gate anything heavy (WebGL) on this. */
   active: boolean;
+  /** Actually visible (not a hidden page one turn away): only then should
+      anything heavy be drawing. */
+  shown: boolean;
   t: Dictionary;
   lang: Lang;
 }
@@ -347,13 +350,13 @@ export const PAGES: readonly PageDef[] = [
   {
     key: "frontispiece",
     head: (t) => t.frontispiece.head,
-    render: ({ active, t }) => (
+    render: ({ active, shown, t }) => (
       <div className="flex h-full flex-col">
         <div className={`${PLATE} bg-secondary rounded-t-[40cqmin]`}>
           {/* The contain-fit in HeroJizo3D sizes the statues to this window.
               Mounted only near this page: a WebGL context per visit, not one
               held open for the whole book. */}
-          {active ? <HeroJizo3D /> : null}
+          {active ? <HeroJizo3D paused={!shown} /> : null}
         </div>
         <div className="mt-[3.4cqmin] text-center">
           <p className={EYEBROW}>{t.frontispiece.kicker}</p>

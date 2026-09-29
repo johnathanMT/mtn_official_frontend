@@ -406,7 +406,9 @@ function assignRoles(spread: boolean, unit: number, turn: Turn | null): Map<numb
  * ONE PAGE ON THE STAGE
  * ------------------------------------------------------------------------ */
 
-function PageSlot({
+/* Memoised: when a turn begins, only the pages whose role changed render
+   again — not all of them in the frame the animation starts. */
+const PageSlot = React.memo(function PageSlot({
   index,
   role,
   spread,
@@ -459,7 +461,7 @@ function PageSlot({
         bleed={page.bleed}
         tone={page.tone}
       >
-        {page.render({ ...ctx, active: role !== "none" })}
+        {page.render({ ...ctx, active: role !== "none", shown })}
       </PageFrame>
       {/* The crease's curl — positioned by drawFold while this is the flap. */}
       <div
@@ -470,6 +472,31 @@ function PageSlot({
       </div>
       </div>
     </section>
+  );
+});
+
+/** The lamps, for keyboards and screen readers: the same wicks the reader
+    can turn on the desk. Its own component, so dragging a lamp re-renders
+    these two sliders and not the whole book. */
+function LampSliders() {
+  const t = useDict();
+  const lampLevels = useLampLevels();
+  return (
+    <fieldset className="sr-only">
+      <legend>{t.ui.lamps}</legend>
+      {([0, 1] as const).map((i) => (
+        <label key={i}>
+          {i === 0 ? t.ui.lampLeft : t.ui.lampRight}
+          <input
+            type="range"
+            min={0}
+            max={100}
+            value={Math.round(lampLevels[i] * 100)}
+            onChange={(e) => setLampLevel(i, Number(e.target.value) / 100)}
+          />
+        </label>
+      ))}
+    </fieldset>
   );
 }
 
@@ -502,7 +529,6 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
   const darkRef = useRef<HTMLDivElement>(null);
   useEffect(() => registerLightOverlay(lightRef.current), []);
   useEffect(() => registerDarkOverlay(darkRef.current), []);
-  const lampLevels = useLampLevels();
 
   const unitOf = useCallback((p: number) => (spread ? Math.floor((p + 1) / 2) : p), [spread]);
   const unit = unitOf(page);
@@ -739,15 +765,23 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
     if (unit > 0) goToPage(pageAtUnit(unit - 1));
   }, [closed, goToPage, pageAtUnit, reopen, unit]);
 
+  /* The pages' context changes only with the language: links inside a page
+     reach the latest goToPage through a ref, so a turn does not re-render
+     every page. */
+  const goToRef = useRef(goToPage);
+  useEffect(() => {
+    goToRef.current = goToPage;
+  }, [goToPage]);
   const ctx = useMemo<PageCtx>(
     () => ({
-      goTo: (target) => goToPage(ANCHORS[target] ?? 0),
+      goTo: (target) => goToRef.current(ANCHORS[target] ?? 0),
       pageOf: (target) => (ANCHORS[target] ?? 0) + 1,
       active: true,
+      shown: true,
       t,
       lang,
     }),
-    [goToPage, lang, t],
+    [lang, t],
   );
 
   /* ---------------- wheel & keys ---------------- */
@@ -926,10 +960,16 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
   /* The light on the paper lies flat on the stage: while the book closes it
      must not hang in the air where the lifted leaf used to be. */
   const overlayStyle: CSSProperties | undefined = closing ? (spread ? { right: "50%" } : { display: "none" }) : undefined;
-  const setSlot = (i: number) => (el: HTMLElement | null) => {
-    if (el) slots.current.set(i, el);
-    else slots.current.delete(i);
-  };
+  /* One ref callback per page for the life of the book: a fresh one each
+     render would defeat PageSlot's memo. */
+  const slotRefs = useMemo(
+    () =>
+      PAGES.map((_, i) => (el: HTMLElement | null) => {
+        if (el) slots.current.set(i, el);
+        else slots.current.delete(i);
+      }),
+    [],
+  );
 
   return (
     <div id="main" lang={lang} className="book-root desk-wood fixed inset-0 h-dvh w-screen overflow-hidden">
@@ -952,6 +992,7 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
         <div
           ref={bodyRef}
           data-desk-caster="book"
+          data-desk-hold={closing ? "true" : undefined}
           className={`book-body pointer-events-auto relative ${spread ? "book-board" : "book-board-single"} ${closing ? "is-closing" : ""}`}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
@@ -996,7 +1037,7 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
                 role={roles.get(i) ?? "none"}
                 spread={spread}
                 ctx={ctx}
-                slotRef={setSlot(i)}
+                slotRef={slotRefs[i]!}
               />
             ))}
 
@@ -1153,23 +1194,7 @@ export default function Book({ start = "cover" }: { start?: BookTarget }) {
 
       {closed ? <EndScene onReadAgain={() => reopen(0)} onLastPage={() => reopen(N - 1)} /> : null}
 
-      {/* The lamps, for keyboards and screen readers: the same wicks the
-          reader can turn on the desk itself. */}
-      <fieldset className="sr-only">
-        <legend>{t.ui.lamps}</legend>
-        {([0, 1] as const).map((i) => (
-          <label key={i}>
-            {i === 0 ? t.ui.lampLeft : t.ui.lampRight}
-            <input
-              type="range"
-              min={0}
-              max={100}
-              value={Math.round(lampLevels[i] * 100)}
-              onChange={(e) => setLampLevel(i, Number(e.target.value) / 100)}
-            />
-          </label>
-        ))}
-      </fieldset>
+      <LampSliders />
 
       <p aria-live="polite" className="sr-only">
         {turn || closed ? "" : fmt(t.ui.pageOf, { n: localDigits(page + 1, lang), total: localDigits(N, lang) })}
