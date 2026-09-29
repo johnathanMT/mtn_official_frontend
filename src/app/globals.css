@@ -101,6 +101,10 @@
   /* Inscriptional capitals — chapter titles, Journal, runes. */
   --font-epic:
     var(--font-cinzel, "Trajan Pro"), "Trajan Pro", Georgia, serif;
+  /* Flourished capitals for the spellbook's cover title only. */
+  --font-grimoire:
+    var(--font-cinzel-decorative, var(--font-cinzel, "Trajan Pro")), "Trajan Pro",
+    Georgia, serif;
   /* Decorative serif for the signature slogan. Same inner-fallback rule. */
   --font-script:
     var(--font-cormorant, Georgia), Georgia, "Times New Roman", serif;
@@ -633,13 +637,13 @@ html:not([data-book="open"]):not([data-book-reveal]):has(.book-intro) :is(.book-
    stacked vowels also need more line height than Latin.
    ============================================================ */
 
-:lang(my) :is(.font-epic, .font-script, .font-display, .font-sans) {
+:lang(my) :is(.font-epic, .font-grimoire, .font-script, .font-display, .font-sans) {
   letter-spacing: normal !important;
   text-transform: none !important;
   font-style: normal !important;
 }
 
-:lang(my) :is(.font-epic, .font-script, .font-display) {
+:lang(my) :is(.font-epic, .font-grimoire, .font-script, .font-display) {
   font-family: var(--font-myanmar);
 }
 
@@ -825,6 +829,26 @@ html:not([data-book="open"]):has(.book-intro) {
   background-clip: text;
   color: transparent;
   filter: drop-shadow(0 1px 0 rgb(0 0 0 / 0.6));
+}
+
+/* The cover title: gold leaf pressed into the leather. The gradient is the
+   leaf; the stacked shadows are, in order, the dark wall of the tooled
+   groove, a hairline of light catching its upper lip, and a faint candle-lit
+   bloom. Static on purpose — an animated filter repaints every frame. */
+.book-title-engraved {
+  background: linear-gradient(
+    180deg,
+    #fbeec3 0%,
+    #e2bd66 38%,
+    #b8893a 62%,
+    #7a5520 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 1px 0 rgb(20 8 2 / 0.85))
+    drop-shadow(0 -0.5px 0 rgb(255 236 190 / 0.3))
+    drop-shadow(0 0 6px rgb(240 186 90 / 0.32));
 }
 
 /* The glow is baked into the Vegvísir image: only its breath animates. */

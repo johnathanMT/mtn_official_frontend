@@ -402,13 +402,17 @@ export default function BookIntro() {
 
                 {/* The title, and right under it the language of the book. */}
                 <div className="absolute inset-x-0 top-[11%] flex flex-col items-center px-[12%] text-center">
-                  <p className="font-epic book-gold-text text-[clamp(0.55rem,1.9vw,0.72rem)] leading-relaxed tracking-[0.34em] uppercase">
+                  {/* Twenty flourished capitals: the tracking is kept tight
+                      enough that the line holds on one row from the
+                      narrowest phone cover (14rem) up; text-balance splits
+                      it evenly should a fallback face run wider. */}
+                  <p className="font-grimoire book-title-engraved text-[clamp(0.5rem,1.75vw,0.68rem)] leading-[1.5] tracking-[0.16em] text-balance uppercase">
                     {t.intro.titleLines[0]}
                   </p>
                   {/* The Myanmar title is much longer than the English one:
                       set a size smaller so it holds to two lines. */}
                   <p
-                    className={`font-script book-gold-text mt-1 leading-tight italic ${
+                    className={`font-script book-title-engraved mt-1 leading-tight font-medium italic ${
                       lang === "my" ? "text-[clamp(0.85rem,3.1vw,1.15rem)]" : "text-[clamp(1.1rem,4.2vw,1.55rem)]"
                     }`}
                   >

@@ -36,8 +36,8 @@ export const en = {
   },
 
   intro: {
-    dialog: "A Mastery Journey of Myo Thant — a closed book",
-    titleLines: ["A Mastery Journey", "of Myo Thant"],
+    dialog: "A Mysterious Odyssey of Myo Thant — a closed book",
+    titleLines: ["A MYSTERIOUS ODYSSEY", "of Myo Thant"],
     open: "Open the book and enter",
     touchSeal: "Touch the seal to open the book",
     skip: "Enter without opening",
@@ -47,7 +47,7 @@ export const en = {
 
   closed: {
     finis: "Finis",
-    backCover: "The back cover of A Mastery Journey of Myo Thant",
+    backCover: "The back cover of A Mysterious Odyssey of Myo Thant",
     readAgain: "Read the book again",
     lastPage: "Back to the last page",
     portal: "Enter the Developer Website",

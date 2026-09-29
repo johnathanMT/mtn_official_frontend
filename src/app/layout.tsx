@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Playfair_Display, Inter, Cormorant_Garamond, Cinzel } from "next/font/google";
+import { Playfair_Display, Inter, Cormorant_Garamond, Cinzel, Cinzel_Decorative } from "next/font/google";
 import LanternCursor from "@/components/mystic/LanternCursor";
 import { LANG_SCRIPT } from "@/i18n/script";
 import { MEDIA, SITE_URL, toAbsoluteUrl } from "@/config/mediaControl";
@@ -41,6 +41,16 @@ const cinzel = Cinzel({
   subsets: ["latin"],
   display: "swap",
   weight: ["400", "500", "600"],
+});
+
+/* Cinzel's grimoire cousin — the same Roman capitals, grown swashes and
+   flourished serifs. Used ONLY for the title tooled into the spellbook's
+   cover (BookIntro), so a single weight is loaded. */
+const cinzelDecorative = Cinzel_Decorative({
+  variable: "--font-cinzel-decorative",
+  subsets: ["latin"],
+  display: "swap",
+  weight: ["700"],
 });
 
 /* ---------------------------------------------------------------------------
@@ -176,7 +186,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       /* The book script below sets data-book on <html> before React hydrates,
          so the server and client attributes are allowed to differ. */
       suppressHydrationWarning
-      className={`${playfair.variable} ${inter.variable} ${cormorant.variable} ${cinzel.variable} h-full antialiased`}
+      className={`${playfair.variable} ${inter.variable} ${cormorant.variable} ${cinzel.variable} ${cinzelDecorative.variable} h-full antialiased`}
     >
       {/* Exactly one screen, never scrolling: the book turns pages instead. */}
       <body className="bg-void text-parchment h-dvh overflow-hidden font-sans">
