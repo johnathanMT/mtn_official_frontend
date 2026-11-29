@@ -57,7 +57,7 @@ jobs:
       # have committed. Without a lockfile this option silently does nothing.
       # ---------------------------------------------------------------------
       - name: Set up Node.js 22
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
